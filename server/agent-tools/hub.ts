@@ -499,6 +499,12 @@ export class AgentToolHub {
         if (isRecord(args.answer)) return driver.answer(row, args.answer);
         // only a send that asks for it waits (the FAP face always says auto or follow_up); an earlier caller hears busy as before
         const follows = args.delivery === "auto" || args.delivery === "follow_up", task = String(args.task), key = typeof args.key === "string" ? args.key : null;
+        // FAP: auto steers the running turn of an agent that said it can (steer: true), and queues anywhere else; an
+        // unkeyed steer it declined, or one with no turn to steer, goes on as follow_up below
+        if (args.delivery === "auto" && driver === this.fap && key === null) {
+          const steered = await this.fap.send(row, { ...args, delivery: "steer" }, () => mine() && this.granted(row.harness, row.lead === true) && (!row.lead || this.setting.lead === true));
+          if (!isRefusal(steered) || steered.error.code !== "busy" && steered.error.code !== "unsupported") return steered;
+        }
         const queued = follows ? queueAhead(row, task, key, this.now()) : null;
         if (queued) { this.ledger.save(); return queued; }
         if (args.delivery === undefined && pending(row).length > 0) return refuse("busy", "Messages queued before this one go first.");

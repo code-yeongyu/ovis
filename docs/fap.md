@@ -68,12 +68,13 @@ Each call rides on Ovis's own calls (`server/agent-tools/fap-face.ts`), so every
 ## Where Ovis differs
 
 - **Queue.** A send while a turn runs (or while the child waits on a person's card), with `delivery`
-  `auto` or `follow_up`, waits behind it as its own turn and goes when the turn ends, oldest first:
+  `follow_up`, or `auto` to an agent that cannot steer, waits behind it as its own turn and goes when the turn ends, oldest first:
   the receipt says `delivery: follow_up` and names the turn `<child id>.q<n>`, which `thread_read`
   (`status: queued` until it goes), `events` and the receipt's `result_path` keep naming once it runs.
   A child holds at most eight (`ovis_code: queue_full`); closing it drops them; one that can no longer
   go (the person took the child over, the grant ended) ends as an `error` turn and is never sent
-  twice. Ovis's earlier calls without `delivery` still answer `busy`. `delivery: steer` works only on
+  twice. `auto` to an attached FAP agent whose spec says `steer: true` steers the running turn instead (an
+  unkeyed send; one the agent declines is queued). Ovis's earlier calls without `delivery` still answer `busy`. `delivery: steer` works only on
   an agent that speaks FAP itself and said `steer: true`, and only while a turn runs;
   `expected_turn_id` is refused. A receipt's `delivery` is what the agent confirmed.
 - **Permission presets.** A child runs in its harness's ordinary mode, which asks a person, and reads
