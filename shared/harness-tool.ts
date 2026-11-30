@@ -7,9 +7,20 @@ export const TOOL_SCHEMAS = schema.tools;
 export const LEGACY_TOOL_SCHEMAS = schema.legacy_tools;
 /** Calls answered by a stream of lines on the hub's socket, not offered over MCP (one request, one answer there). */
 export const STREAM_SCHEMAS = schema.streams;
+/**
+ * The FAP calls as the Sisyphus Labs FAP spec names them (docs/fap.md), answered `{kind: "ok"}` or `{kind: "error"}` by
+ * Ovis's own calls (server/agent-tools/fap-face.ts); `ovis_report` and `ovis_claim` are Ovis's extensions.
+ */
+export const FAP_CALL_SCHEMAS = schema.fap_calls;
+/** The face's event stream: `events`, on the hub's socket only. */
+export const FAP_STREAM_SCHEMAS = schema.fap_streams;
+export const FAP_FACE = "fap";
 export const FAP_CONTRACT = "fap/1";
 export const LEGACY_CONTRACT = "ovis-harness/0";
-export type Contract = typeof FAP_CONTRACT | typeof LEGACY_CONTRACT;
+/** `fap` is the spec's face; `fap/1` and `ovis-harness/0`, Ovis's earlier names, still answer for one release. */
+export type Contract = typeof FAP_FACE | typeof FAP_CONTRACT | typeof LEGACY_CONTRACT;
+export type FapCallName = keyof typeof FAP_CALL_SCHEMAS;
+export const fapCallName = (value: unknown): value is FapCallName => typeof value === "string" && Object.hasOwn(FAP_CALL_SCHEMAS, value);
 export const harnessStopReason = (value: string): string => schema.$defs.TurnResult.properties.stop_reason.enum.includes(value) ? value : "unknown";
 export type HarnessVerb = keyof typeof TOOL_SCHEMAS;
 export type LegacyVerb = keyof typeof LEGACY_TOOL_SCHEMAS;

@@ -6,7 +6,10 @@ import { createServer, type Server, type Socket } from "node:net";
 import { HubConnections, LineStream } from "./connections.ts";
 import { FapEvents } from "./events.ts";
 import { sessionSnapshot } from "../herdr/client.ts";
-import { FAP_CONTRACT, HARNESS_LIMITS, LEGACY_CONTRACT, LEGACY_TOOL_SCHEMAS, STREAM_SCHEMAS, TOOL_SCHEMAS, VIEW_VERBS, answer, harnessVerb, isRecord, isView, legacyVerb, refuse, type Contract, type HarnessToolSetting } from "../../shared/harness-tool.ts";
+import { FAP_CALL_SCHEMAS, FAP_CONTRACT, FAP_FACE, FAP_STREAM_SCHEMAS, HARNESS_LIMITS, LEGACY_CONTRACT, LEGACY_TOOL_SCHEMAS, STREAM_SCHEMAS, TOOL_SCHEMAS, VIEW_VERBS, answer, fapCallName, harnessVerb, isRecord, isView, legacyVerb, refuse, type Contract, type HarnessToolSetting } from "../../shared/harness-tool.ts";
+import { eventLine, faceAnswer, faceCall, faceEvents, turnView, type FacePort } from "./fap-face.ts";
+import { fail } from "./fap-errors.ts";
+import { FapFiles } from "./fap-files.ts";
 import type { ConversationTurn } from "../../shared/protocol.ts";
 import type { FapEvent } from "../../shared/harness-contract.generated.ts";
 import { projectSafeCommand } from "../entries.ts";
@@ -108,6 +111,8 @@ export class AgentToolHub {
   private server: Server | null = null;
   private readonly connections = new HubConnections();
   private readonly ledger: Ledger;
+  /** each child's FAP events and turn results as files, which a receipt's `events_path` and `result_path` name */
+  private readonly files: FapFiles;
   private readonly view: HarnessView;
   private readonly acp: AcpDriver;
   private readonly terminal: TerminalDriver;
@@ -138,6 +143,7 @@ export class AgentToolHub {
     this.runs = new RunStore(options.dir, options.paneRunEpoch);
     this.now = options.now ?? Date.now;
     this.ledger = new Ledger(options.dir);
+    this.files = new FapFiles(join(options.dir, "fap"));
     this.view = new HarnessView(options, options.acp, this.ledger);
     this.acp = new AcpDriver({ acp: options.acp, ledger: this.ledger, runs: this.runs, now: this.now, ...(options.resolve && { resolve: options.resolve }),
       tools: tokenFile => this.command(tokenFile), address: this.address, signInNeeded: this.view.signInNeeded, events: this.events });
@@ -167,6 +173,7 @@ export class AgentToolHub {
       this.closedBy.set(event.session, row.starter);
       if (this.closedBy.size > 4096) this.closedBy.delete(this.closedBy.keys().next().value!);
     });
+    this.events.listen(event => this.record(event));
     if ([...this.ledger.children.values()].some(row => row.drive === "terminal")) this.watchCore();
   }
   /** hc's reports on terminal children feed their state and turn-end events; opened with the first terminal child. */
@@ -280,9 +287,9 @@ export class AgentToolHub {
     try { return await next; } finally { if (this.tails.get(id) === next) this.tails.delete(id); }
   }
   private async call(input: unknown, signal: AbortSignal, socket: Socket): Promise<object> {
-    if (!isRecord(input) || (input.contract !== FAP_CONTRACT && input.contract !== LEGACY_CONTRACT)) return refuse("unknown_contract", "Unknown contract.");
+    if (!isRecord(input) || (input.contract !== FAP_FACE && input.contract !== FAP_CONTRACT && input.contract !== LEGACY_CONTRACT)) return refuse("unknown_contract", "Unknown contract.");
     const reply = await this.answerCall(input, input.contract, signal, socket);
-    return input.contract === LEGACY_CONTRACT ? toLegacy(input.verb, reply) : reply;
+    return input.contract === LEGACY_CONTRACT ? toLegacy(input.verb, reply) : input.contract === FAP_FACE ? faceAnswer(reply) : reply;
   }
   private async answerCall(input: Record<string, unknown>, contract: Contract, signal: AbortSignal, socket: Socket): Promise<object> {
     if ("principal" in input || "pane_hint" in input) return this.paneCall(input, contract, signal, socket);
@@ -305,8 +312,10 @@ export class AgentToolHub {
   private async paneCall(input: Record<string, unknown>, contract: Contract, signal: AbortSignal, socket: Socket): Promise<object> {
     const { verb, args, pane_hint: hint } = input;
     if (input.principal !== "pane" || Object.keys(input).some(k => !PANE_CALL_FIELDS.has(k)) || (hint !== undefined && (typeof hint !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(hint)))) return refuse("bad_request", "Invalid pane call.");
-    const stream = contract === FAP_CONTRACT && verb === "events";
-    if (verb !== "scope" && !(stream ? validArgs(STREAM_SCHEMAS.events, args) : this.parse(contract, verb, args))) return refuse("bad_request", "Invalid or unexpected argument.");
+    const stream = contract !== LEGACY_CONTRACT && verb === "events";
+    const valid = contract === FAP_FACE ? stream ? validArgs(FAP_STREAM_SCHEMAS.events, args) : fapCallName(verb) && validArgs(FAP_CALL_SCHEMAS[verb], args)
+      : stream ? validArgs(STREAM_SCHEMAS.events, args) : this.parse(contract, verb, args);
+    if (verb !== "scope" && !valid) return refuse("bad_request", "Invalid or unexpected argument.");
     if (this.closed) return refuse("unavailable", "The Ovis server did not answer.");
     if (this.setting.level === "off") return refuse("tools_off", "Agent tools are off.");
     if (this.setting.level !== "start") return refuse("not_granted", "Let agents call other agents is off in Ovis.");
@@ -336,11 +345,17 @@ export class AgentToolHub {
     if (!this.runs.takeCall(run.id, this.now())) return refuse("rate_limited", "Too many calls in the past minute.");
     if (verb === "scope") {
       // a parent may still end what it started after its grant shrinks
-      const verbs = this.verbs(run, contract), ends = contract === LEGACY_CONTRACT ? ["stop"] : ["interrupt", "close", "events"];
+      const fap = contract !== LEGACY_CONTRACT;
+      const verbs = this.verbs(run, contract), ends = fap ? ["interrupt", "close", "events"] : ["stop"];
       const ownsChild = !verbs.includes(ends[0]!) && [...this.ledger.children.values()].some(row => row.starter === run.id);
-      const listed = ownsChild ? [...verbs, ...ends] : contract === FAP_CONTRACT && verbs.includes("open") ? [...verbs, "events"] : verbs;
-      return answer("scope", { verbs: contract === FAP_CONTRACT && this.leadChild(run) ? [...listed, "report"] : listed });
+      const listed = ownsChild ? [...verbs, ...ends] : fap && verbs.includes("open") ? [...verbs, "events"] : verbs;
+      return answer("scope", { verbs: fap && this.leadChild(run) ? [...listed, "report"] : listed });
     }
+    if (contract === FAP_FACE) return this.face(run, auth, deny, verb, args, signal, began);
+    return this.dispatch(run, auth, deny, contract, verb, args, signal, began);
+  }
+  /** One fap/1 or ovis-harness/0 call, its rate already counted: the face's calls are made of these. */
+  private async dispatch(run: Run, auth: () => unknown, deny: () => Refusal, contract: Contract, verb: unknown, args: unknown, signal: AbortSignal, began: number): Promise<object> {
     if (contract === FAP_CONTRACT && verb === "events") {
       if (!validArgs(STREAM_SCHEMAS.events, args)) return refuse("bad_request", "Invalid or unexpected argument.");
       if (!this.verbs(run).includes("open") && ![...this.ledger.children.values()].some(row => row.starter === run.id)) return deny();
@@ -443,6 +458,7 @@ export class AgentToolHub {
       if (verb === "send" && !allowed()) return deny();
       if (verb === "send" && this.revokedGrant(row)) return this.revokedGrant(row)!;
       if (verb === "send" && row.lead && this.setting.lead !== true) return refuse("not_granted", "Lead agents was turned off in Ovis: this lead's child takes no more tasks.");
+      if (verb === "send" && args.delivery === "steer" && driver.wire !== "fap") return refuse("unsupported", "This wire cannot steer a running turn: wait for it to end, then send.");
       if (verb === "send") return isRecord(args.answer) ? driver.answer(row, args.answer) : driver.send(row, args);
       const refused = await driver.close(row, signal);
       if (refused) return refused;
@@ -555,10 +571,69 @@ export class AgentToolHub {
     const record = this.ledger.audit(row, verb, null);
     if (!this.closedBy.has(row.terminal)) this.events.emit({ session: row.terminal, type: "session_closed" });
     this.ledger.children.delete(row.terminal); this.ledger.save(); this.runs.revoke(row.run);
+    this.files.drop(row.terminal);
     if (row.lead) this.ledger.dropReports(row.id);
     if (!row.remote) this.terminalOf(row).forget(row.terminal);
     for (const wake of this.wakes) wake();
     return answer("closed", { session: row.terminal, closed: true, receipt: receiptOf(record, "close", null, false, "confirmed") });
+  }
+  /** A child's event in its FAP files; at a turn's end, that turn's result, read once from its driver. */
+  private record(event: FapEvent): void {
+    const row = this.ledger.children.get(event.session);
+    if (!row || this.closed) return;
+    const keep = (write: () => void) => { try { write(); } catch (error) { console.warn(`Agent tools: a FAP file could not be written (${error instanceof Error ? error.message : String(error)}).`); } };
+    keep(() => this.files.event(event.session, eventLine({ kind: "event", ...event })));
+    const turn = event.turn_id;
+    if (event.type !== "turn_ended" || !turn) return;
+    void this.driverOf(row).result(row, turn).then(result => {
+      if (isRecord(result) && result.kind === "result" && this.ledger.children.get(event.session) === row) keep(() => this.files.result(event.session, turn, turnView(result, this.files.paths(event.session, turn))));
+    }, () => undefined);
+  }
+  /** A child's name in the face: the one its owner gave it, else its harness and the end of its id. */
+  private threadName(row: ToolChild): string { return row.name ?? `${row.harness}-${row.id.slice(-8)}`; }
+  /** The face's calls for this run: what Ovis knows of its own children, and its fap/1 calls through `exec`. */
+  private facePort(run: Run, exec: (verb: string, args: Record<string, unknown>) => Promise<object>): FacePort {
+    const mine = () => [...this.ledger.children.values()].filter(row => row.starter === run.id);
+    const own = (session: string) => mine().find(row => row.terminal === session);
+    return {
+      exec: async (verb, args) => await exec(verb, args) as Record<string, unknown>,
+      resolve: thread => this.ledger.children.has(thread) ? thread : mine().find(row => this.threadName(row) === thread)?.terminal ?? thread,
+      child: session => { const row = own(session); return row ? { name: this.threadName(row), created: row.created, harness: row.harness, ref: this.driverOf(row).ref(row) } : null; },
+      named: name => mine().find(row => this.threadName(row) === name)?.terminal ?? null,
+      rename: (session, name) => {
+        const row = own(session);
+        if (!row) return this.ledger.children.has(session) ? fail("scope_denied", "Not your thread.", "Address a thread you created (thread_list).") : fail("not_found", "Unknown thread.", "List the threads with thread_list.");
+        if (mine().some(other => other !== row && this.threadName(other) === name)) return fail("name_conflict", "One of your threads has that name.", "Pick another name.");
+        row.name = name; this.ledger.save();
+        return null;
+      },
+      files: (session, turn) => own(session) ? this.files.paths(session, turn) : null,
+      epoch: () => this.events.epoch,
+    };
+  }
+  /** One call of the face (fap-face.ts), counted as one call of the run however many of Ovis's own it takes. */
+  private async face(run: Run, auth: () => unknown, deny: () => Refusal, verb: unknown, args: unknown, signal: AbortSignal, began: number): Promise<object> {
+    const port = this.facePort(run, (v, a) => this.dispatch(run, auth, deny, FAP_CONTRACT, v, a, signal, began));
+    if (verb === "events") {
+      if (!validArgs(FAP_STREAM_SCHEMAS.events, args)) return fail("invalid_arguments", "Invalid or unexpected argument.");
+      port.stream = inner => !this.verbs(run).includes("open") && ![...this.ledger.children.values()].some(row => row.starter === run.id) ? deny() : this.stream(run, auth, inner);
+      return faceEvents(args, port);
+    }
+    if (!fapCallName(verb) || !validArgs(FAP_CALL_SCHEMAS[verb], args)) return fail("invalid_arguments", "Unknown call, or an invalid or unexpected argument.", "Check the call's parameters.");
+    return faceCall(verb, args, port);
+  }
+  /** A person's device calling the face: the same calls as its fap/1 ones (`device`), with no thread names or files of its own. */
+  private async deviceFace(input: Record<string, unknown>, who: { id: string; role: "drive" | "watch" }, signal: AbortSignal): Promise<object> {
+    const { verb } = input, args = input.args ?? {};
+    const exec = (v: string, a: unknown) => this.device({ contract: FAP_CONTRACT, verb: v, args: a }, who, signal);
+    if (verb === "scope") return faceAnswer(await exec("scope", {}));
+    if (verb === "events") return fail("unsupported", "Events reach a device on its WebSocket (fap-events).");
+    if (!fapCallName(verb) || !validArgs(FAP_CALL_SCHEMAS[verb], args)) return fail("invalid_arguments", "Unknown call, or an invalid or unexpected argument.", "Check the call's parameters.");
+    return faceCall(verb, args, {
+      exec: async (v, a) => await exec(v, a) as Record<string, unknown>,
+      resolve: thread => thread, child: () => null, named: () => null, files: () => null, epoch: () => this.events.epoch,
+      rename: () => fail("unsupported", "A device names no thread."),
+    });
   }
   /**
    * A session that is not one of this run's children. On a terminal a person opened (`ovis.owner=user`, design 5.2 L2)
@@ -662,6 +737,7 @@ export class AgentToolHub {
    * child it touches becomes the person's (G9). It opens nothing through FAP: Ovis's own New session does that.
    */
   async device(input: unknown, who: { id: string; role: "drive" | "watch" }, signal: AbortSignal): Promise<object> {
+    if (isRecord(input) && input.contract === FAP_FACE) return this.deviceFace(input, who, signal);
     if (!isRecord(input) || input.contract !== FAP_CONTRACT || typeof input.verb !== "string" || (input.args !== undefined && !isRecord(input.args))) return refuse("bad_request", "Send {contract: \"fap/1\", verb, args}.");
     const verb = input.verb, args = (input.args ?? {}) as Record<string, unknown>;
     if (this.closed) return refuse("unavailable", "The Ovis server did not answer.");

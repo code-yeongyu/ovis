@@ -39,6 +39,8 @@ export interface ToolChild {
   claim?: string;
   /** the open key a lead's child was opened under, kept with it so that a claim carries it to the new run (design 11.9) */
   open_key?: string;
+  /** the name its owner gave it in FAP (`thread_create`, `thread_rename`): a thread selector for that owner */
+  name?: string;
   /** `seq`: the keeper's turn sequence for an ACP child, hc's turn number when typed for a terminal child (`term`) */
   turns: { key: string | null; n: number; seq: number | null; end: string | null; term?: TermTurn }[];
 }
@@ -78,7 +80,7 @@ function isChild(row: unknown): row is ToolChild {
   return isRecord(row) && typeof row.id === "string" && typeof row.terminal === "string" && typeof row.held === "boolean"
     && Array.isArray(row.turns) && row.turns.every(t => isRecord(t) && Number.isSafeInteger(t.n) && (t.seq === null || Number.isSafeInteger(t.seq)) && (t.key === null || typeof t.key === "string") && (t.end === null || typeof t.end === "string")
       && (t.term === undefined || isTermTurn(t.term)))
-    && isLaunch(row) && isLeadPart(row);
+    && (row.name === undefined || typeof row.name === "string") && isLaunch(row) && isLeadPart(row);
 }
 /** What an answer that changed something carries: its audit row, named by the row's id (G6). */
 export function receiptOf(record: AuditRecord, verb: Receipt["verb"], key: string | null, duplicate: boolean, delivery: Receipt["delivery"]): Receipt {
