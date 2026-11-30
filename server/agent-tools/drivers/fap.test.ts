@@ -71,8 +71,10 @@ it("preserves the agent error, rejects an unaccepted prompt, and distinguishes a
   expect(await call("send", { session, task: "crash" })).toMatchObject({ kind: "accepted" });
   expect(await result(session)).toMatchObject({ end_from: "process", answer_from: null, error: { text: expect.stringContaining("fixture lost its model") } });
   await call("close", { session });
-  put("test.json", { ...spec, env: { FIXTURE_START: "broken" } });
-  expect(await open({ task: "never delivered" })).toMatchObject({ sent: null, send_error: { message: expect.stringContaining("fixture cannot open its model") } });
+  put("test.json", { ...spec, env: { FIXTURE_START: "broken", FIXTURE_KEY: "sk-fixture-secret" } });
+  const broken = await open({ task: "never delivered" });
+  expect(broken).toMatchObject({ sent: null, send_error: { message: expect.stringContaining("fixture cannot open its model with key [redacted]") } });
+  expect(JSON.stringify(broken)).not.toContain("sk-fixture-secret");
 });
 it("does not turn an installation into a grant for view, off, a deeper caller, or another owner", async () => {
   for (const policy of ["view", "off"] as const) { level = policy; expect(await open()).toMatchObject({ kind: "refusal" }); }

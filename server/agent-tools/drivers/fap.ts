@@ -70,6 +70,8 @@ export class NativeFapDriver implements SessionDriver {
     return { state: !last ? "idle" : last.end === null ? "working" : "done", turn: last?.n ?? null };
   }
   private finish(row: ToolChild, turn: ToolChild["turns"][number], out: FapOutcome) {
+    // a driver its hub let go writes nothing more: the hub that replaced it owns the shared files, and ends this turn on its restart
+    if (this.disposed) return;
     const stop = out.status === "success" ? "end_turn" : out.status === "interrupted" ? "cancelled" : out.from === "process" ? "gone" : "unknown";
     const usage = out.usage;
     const message = out.response || out.status === "success" ? untrusted(row.terminal, out.response) : null;

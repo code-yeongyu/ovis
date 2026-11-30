@@ -26,6 +26,9 @@ export function spawnFap(spec: NativeSpec, ctx: FapContext, cwd: string, tools: 
   const [binary, ...args] = spec.command;
   const env = environment(spec, ctx, tools);
   const program = findProgram(binary, env.PATH ?? "");
+  // a key the spec hands its agent goes to the agent only: never back in an error a caller reads
+  const secrets = Object.values(spec.env ?? {}).filter(value => value.length >= 4).sort((a, b) => b.length - a.length);
+  const redact = (text: string) => secrets.reduce((out, value) => out.replaceAll(value, "[redacted]"), text);
   if (!program) throw new Error(`Cannot find the agent executable: ${binary}`);
   const proc = spawn(program, args, { cwd, env, stdio: "pipe", windowsHide: true });
   const core = new FapConversation(line => { proc.stdin.write(line); });
@@ -48,7 +51,7 @@ export function spawnFap(spec: NativeSpec, ctx: FapContext, cwd: string, tools: 
   proc.once("close", (code, signal) => {
     clearTimeout(drain);
     if (tail) core.line(tail);
-    core.exit(`Agent exited (${code ?? signal ?? "unknown"}): ${stderr.trim() || spawnError || "no diagnostic"}`);
+    core.exit(`Agent exited (${code ?? signal ?? "unknown"}): ${redact(stderr.trim()) || spawnError || "no diagnostic"}`);
     closed.resolve();
   });
   let stopping: Promise<void> | undefined;

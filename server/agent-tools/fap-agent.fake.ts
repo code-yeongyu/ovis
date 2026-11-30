@@ -7,7 +7,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   const frame = JSON.parse(line);
   switch (frame.type) {
     case "hello":
-      if (env.FIXTURE_START === "broken") { console.error("fixture cannot open its model"); process.exit(19); }
+      if (env.FIXTURE_START === "broken") { console.error(`fixture cannot open its model with key ${env.FIXTURE_KEY ?? "none"}`); process.exit(19); }
       if (frame.fap === 1) tell("ready", { id: frame.id });
       break;
     case "prompt": {
