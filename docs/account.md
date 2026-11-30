@@ -1841,10 +1841,12 @@ the account service gets an answer the relay refuses.
 
 ### PC invites
 
-A device signed in to the account can make an **invite** for a new PC, which joins with `ovis join`
-([relay.md](relay.md#a-pc-with-no-screen)) and no sign-in of its own. An invite is a key: the device
-makes a P-256 key pair, gives the account service the public key alone (`invite_key`), and shows the
-join line, which carries the private key (`shared/pc-invite.ts`: `ovis-join:1:` and the base64url of
+An **invite** lets a new PC join an account with `ovis join` ([relay.md](relay.md#a-pc-with-no-screen))
+and no sign-in of its own. The account service still takes invites and `ovis join` still redeems an
+invite line, but no Ovis app makes one any more: a new PC is added with `ovis add`. An invite is a key:
+a signed-in device (`POST /v1/pc-invites`) makes a P-256 key pair, gives the account service the
+public key alone (`invite_key`), and shows the join line, which carries the private key
+(`shared/pc-invite.ts`: `ovis-join:1:` and the base64url of
 `{"v":1,"service","account","list","secret"}`; `list` is empty, and a line that names a list, as
 Ovis 0.5.10 to 0.5.13 wrote for an account with a signed list, is refused). The service never holds anything that redeems an
 invite. It works once, for 15 minutes, and an account holds at most five open. Whoever gets the line

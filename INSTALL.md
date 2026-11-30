@@ -95,11 +95,12 @@ lines say what runs (`Ovis runs now at …`). To confirm it yourself, run `ovis 
 `account` is the account's id (compare it with the one the user gave you), and `relay.connected` turns
 `true` once its relay is online, within seconds (the PC is in the account either way).
 
-**Set up a PC from an agent.** The way with nothing for the user to relay is an invite: the user makes
-one on a device signed in to their account (one line, `ovis-join:1:…`, which works once, for 15
-minutes) and gives it to you with the account's id. The line is a key: put it in a file only the user
-can read, with your file tool, never in a command line (that shows in the process list) or a log. Then
-run the one line for the PC's system, in the background with its output in a file, as above:
+**With an invite line the user already has.** The Ovis apps no longer make invites, so the way above is
+the one to use; do not ask the user for an invite. If they give you one of their own (one line,
+`ovis-join:1:…`, which works once, for 15 minutes) with the account's id, the PC can join with it and no
+sign-in. The line is a key: put it in a file only the user can read, with your file tool, never in a
+command line (that shows in the process list) or a log. Then run the one line for the PC's system, in the
+background with its output in a file, as above:
 
 ```bash
 curl -fsSL https://ovis.sh/install.sh | sh -s -- --join-file ~/ovis-invite.txt --account <id>
@@ -113,10 +114,11 @@ The PC joins with no sign-in. An invite made to add the PC at once ends within s
 up to 10 minutes for **Add**: when the file says `press Add for <name>`, tell the user to press it on a
 device of that account. The file ends with `install-exit=0` once the PC is in the account (`this PC
 is in the Ovis account the invite is for`), and `ovis status --json` confirms it as above; anything
-else means it did not join, and the last `Ovis:` line says why (a used or expired invite needs a new
-one). `OVIS_JOIN=<line>` gives the line where arguments cannot be given; `--join <line>` works too but
-puts it in the process list. Without `--account` the installer asks at a terminal whether the
-invite's account is the user's; where nobody can answer (no terminal, as from your tool) it refuses
+else means it did not join, and the last `Ovis:` line says why (with a used or expired invite, add the
+PC with `--add --account <id>` instead). `OVIS_JOIN=<line>` gives the line where arguments cannot be
+given; `--join <line>` works too but puts it in the process list. Without `--account` the installer asks
+at a terminal whether the invite's account is the user's; where nobody can answer (no terminal, as from
+your tool) it refuses
 before installing anything and names the flag to add. Never guess the id.
 
 Running it again keeps what is there (`nothing to do` for a version already installed); two runs at once
@@ -204,17 +206,18 @@ ends with `install-exit=<n>`, for at most 15 minutes: `install-exit=0` means the
 `ovis status --json` on it then names the account (`account`) and says when its relay is online
 (`relay.connected`). `-Add` alone runs `ovis add` at a terminal, where the user answers it.
 
-With an invite the user made on a device of their account (one line, `ovis-join:1:…`, single use, 15
-minutes), the PC joins with no sign-in: put the line in a file only the user can read, with your file
-tool (never in a command line or a log), and pass `-JoinFile <file> -Account <id>`:
+With an invite line the user already has (one line, `ovis-join:1:…`, single use, 15 minutes; the Ovis
+apps no longer make invites, so do not ask for one), the PC joins with no sign-in: put the line in a file
+only the user can read, with your file tool (never in a command line or a log), and pass `-JoinFile <file> -Account <id>`:
 `& ([scriptblock]::Create((irm https://ovis.sh/install.ps1))) -JoinFile $HOME\ovis-invite.txt -Account <id>`.
 The background recipe above runs `irm … | iex`, which takes no arguments: there, set
 `$env:OVIS_JOIN = Get-Content -Raw "$HOME\ovis-invite.txt"` beside `$env:OVIS_ADD_ACCOUNT`, and
 afterwards `Remove-Item Env:\OVIS_JOIN` in your own session (the installer takes it out of its own). It runs `ovis join` once Ovis runs, with the line in its
-environment only, and fails unless the PC joined, its last `Ovis:` line saying why (a used or expired
-invite needs a new one). An invite that needs **Add** waits up to 10 minutes: when the log says
-`press Add for <name>`, tell the user to press it. `-Join <line>` works too, but a command line that
-holds the line shows in the process list. Without `-Account` the join runs only at a terminal, where it
+environment only, and fails unless the PC joined, its last `Ovis:` line saying why (with a used or
+expired invite, add the PC with `-Add -Account <id>` instead). An invite that needs **Add** waits up to
+10 minutes: when the log says `press Add for <name>`, tell the user to press it. `-Join <line>` works
+too, but a command line that holds the line shows in the process list. Without `-Account` the join runs
+only at a terminal, where it
 asks the user whether the invite's account is theirs; where nobody can answer (no terminal, as from your
 tool) the installer refuses before installing anything and names `-Account <id>`. `-Help` lists the
 options.
