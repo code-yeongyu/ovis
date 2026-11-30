@@ -6,9 +6,11 @@ import { record } from "./acp/messages.ts";
 import { listedModels, modelSelects } from "./acp/model-choices.ts";
 import { resolveHarness, type HarnessCommand } from "./agent-tools/harnesses.ts";
 import { modelPage } from "./approvals/codex-models.ts";
+import { cliModelList } from "./agent-model-cli.ts";
 
 export const AGENT_MODEL_PROBE_MS = 15_000;
 const MAX_STDOUT_BYTES = 4 * 1024 * 1024;
+const ownGroup = process.platform !== "win32";
 
 type Wire = "codex" | "acp";
 type Json = Record<string, unknown>;
@@ -55,16 +57,36 @@ function parseMessage(line: string): Json | null {
   }
 }
 
+async function withinDeadline(signal: AbortSignal, run: () => Promise<AgentModels | null>): Promise<AgentModels | null> {
+  if (signal.aborted) return null;
+  const timeout = Promise.withResolvers<null>();
+  const expire = () => timeout.resolve(null);
+  signal.addEventListener("abort", expire, { once: true });
+  try {
+    return await Promise.race([run(), timeout.promise]);
+  } finally {
+    signal.removeEventListener("abort", expire);
+  }
+}
+
+async function stopProbe(child: Pick<Bun.Subprocess, "pid" | "kill" | "exited">, reader: ReadableStreamDefaultReader<Uint8Array>) {
+  try {
+    // Direct argv still allows an npm launcher to start a native child in its process group.
+    if (ownGroup) process.kill(-child.pid, "SIGKILL");
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error;
+  } finally {
+    child.kill("SIGKILL");
+    await Promise.all([reader.cancel(), child.exited]);
+  }
+}
+
 async function askAgent(wire: Wire, command: HarnessCommand, cwd: string, signal: AbortSignal): Promise<AgentModels | null> {
-  const ownGroup = process.platform !== "win32";
   const child = Bun.spawn([...command.argv], {
     cwd, env: { ...process.env, ...command.env }, stdin: "pipe", stdout: "pipe", stderr: "ignore", windowsHide: true,
     detached: ownGroup, signal, killSignal: "SIGKILL",
   });
   const reader = child.stdout.getReader();
-  const timeout = Promise.withResolvers<null>();
-  const expire = () => timeout.resolve(null);
-  signal.addEventListener("abort", expire, { once: true });
   const decoder = new TextDecoder();
   let buffered = "", bytes = 0, nextId = 0;
   const send = (message: Json) => {
@@ -95,34 +117,61 @@ async function askAgent(wire: Wire, command: HarnessCommand, cwd: string, signal
     },
   };
   try {
-    return await Promise.race([wire === "codex" ? codexModels(rpc) : acpModels(rpc, cwd), timeout.promise]);
+    return await withinDeadline(signal, () => wire === "codex" ? codexModels(rpc) : acpModels(rpc, cwd));
   } finally {
-    signal.removeEventListener("abort", expire);
-    try {
-      // Direct argv still allows an npm launcher to start a native child in its process group.
-      if (ownGroup) process.kill(-child.pid, "SIGKILL");
-    } catch (error) {
-      if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error;
-    } finally {
-      child.kill("SIGKILL");
-      await Promise.all([reader.cancel(), child.exited]);
-    }
+    await stopProbe(child, reader);
   }
 }
 
-export async function probeAgentModels(agent: string): Promise<AgentModels | null> {
-  const codex = agent === "codex" ? Bun.which("codex", { PATH: process.env["PATH"] }) : null;
-  const command: HarnessCommand | null = codex === null ? resolveHarness(agent) : { argv: [codex, "app-server"] };
-  if (command === null) return null;
-  const cwd = mkdtempSync(join(process.env["TMPDIR"] || tmpdir(), "models-"));
-  const signal = AbortSignal.timeout(AGENT_MODEL_PROBE_MS);
+const probeDirectory = () => mkdtempSync(join(process.env["TMPDIR"] || tmpdir(), "models-"));
+
+async function probeCli(agent: string, signal: AbortSignal): Promise<AgentModels | null> {
+  const list = cliModelList(agent);
+  if (list === undefined) return null;
+  const [binary, ...args] = list.args;
+  // On Windows, PATH can resolve cmd.exe, not the Command Code CLI.
+  if (binary === "cmd" && process.platform === "win32") return null;
+  const executable = Bun.which(binary, { PATH: process.env["PATH"] });
+  if (executable === null) return null;
+  const cwd = probeDirectory();
+  try {
+    const child = Bun.spawn([executable, ...args], {
+      cwd, env: process.env, stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true,
+      detached: ownGroup, signal, killSignal: "SIGKILL",
+    });
+    const reader = child.stdout.getReader();
+    try {
+      return await withinDeadline(signal, async () => {
+        const decoder = new TextDecoder();
+        let output = "", bytes = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          bytes += value.byteLength;
+          if (bytes > MAX_STDOUT_BYTES) return null;
+          output += decoder.decode(value, { stream: true });
+        }
+        if (await child.exited !== 0 || signal.aborted) return null;
+        const models = list.parse(output + decoder.decode());
+        return models.length === 0 ? null : { models, efforts: [] };
+      });
+    } finally {
+      await stopProbe(child, reader);
+    }
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+async function probeRpc(wire: Wire, command: HarnessCommand, signal: AbortSignal): Promise<AgentModels | null> {
+  const cwd = probeDirectory();
   const own = command.ownDaemon;
   const socket = join(cwd, "pa.sock");
   const daemonEnv = own && { [own.socketEnv]: socket, [own.folderEnv]: cwd };
   const launch = own ? { argv: [...command.argv, own.socketArg, socket], env: { ...command.env, ...daemonEnv } } : command;
   const remove = () => rmSync(cwd, { recursive: true, force: true });
   try {
-    return await askAgent(codex === null ? "acp" : "codex", launch, cwd, signal);
+    return await askAgent(wire, launch, cwd, signal);
   } finally {
     if (own) {
       // The ACP client can exit before its daemon. Stop only the one on this probe's private socket,
@@ -136,4 +185,17 @@ export async function probeAgentModels(agent: string): Promise<AgentModels | nul
       })().catch(() => { console.warn("agent model probe: private ACP daemon cleanup failed"); });
     } else remove();
   }
+}
+
+export async function probeAgentModels(agent: string): Promise<AgentModels | null> {
+  const signal = AbortSignal.timeout(AGENT_MODEL_PROBE_MS);
+  const codex = agent === "codex" ? Bun.which("codex", { PATH: process.env["PATH"] }) : null;
+  if (codex !== null) {
+    const models = await probeRpc("codex", { argv: [codex, "app-server"] }, signal);
+    if (models !== null || signal.aborted) return models;
+  }
+  const models = await probeCli(agent, signal);
+  if (models !== null || signal.aborted) return models;
+  const command = resolveHarness(agent);
+  return command === null ? null : probeRpc("acp", command, signal);
 }

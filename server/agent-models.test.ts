@@ -92,6 +92,41 @@ describe.skipIf(process.platform === "win32")("GET agent model lists", () => {
     expect(await response.json()).toEqual({ models: [{ id: "pro", label: "Pro" }], efforts: [{ id: "deep", label: "Deep" }] });
   });
 
+  it("prefers the CLI list to opening an ACP session and cleans up its child and directory", async () => {
+    install("gemini");
+    setResult({
+      cli: { output: '[{"modelId":"auto","id":"auto","name":"Auto","displayName":"Auto"}]' },
+      ...legacy("acp-only"),
+    });
+
+    const response = await ask(handler, "?agent=gemini");
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ models: [{ id: "auto", label: "Auto" }], efforts: [] });
+    const children = runs();
+    expect(children).toHaveLength(1);
+    const [run] = children;
+    if (run === undefined) throw new Error("The Gemini CLI did not launch");
+    expect(dirname(run.cwd)).toBe(root);
+    expect(existsSync(run.cwd)).toBe(false);
+    expect(() => process.kill(run.pid, 0)).toThrow(/ESRCH/);
+  });
+
+  it.each([
+    { reason: "a failing exit status", output: '[{"modelId":"ignored","displayName":"Ignored"}]', status: 1 },
+    { reason: "an empty list", output: "[]", status: 0 },
+    { reason: "over-limit stdout", output: "[]", status: 0, pad: 4 * 1024 * 1024 },
+  ])("falls back to ACP when the CLI returns $reason", async ({ output, status, pad = 0 }) => {
+    install("gemini");
+    const list = pad === 0 ? output : '[{"modelId":"too-large"}]' + " ".repeat(pad);
+    setResult({ cli: { output: list, status }, ...legacy("classic") });
+
+    const response = await ask(handler, "?agent=gemini");
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ models: [{ id: "classic", label: "classic" }], efforts: [] });
+  });
+
   it("reads the legacy ACP model list when there are no config options", async () => {
     install("gemini");
     setResult(legacy("classic"));
@@ -127,17 +162,17 @@ describe.skipIf(process.platform === "win32")("GET agent model lists", () => {
     expect(await models("?agent=gemini")).toEqual({ models: [{ id: "old", label: "old" }], efforts: [] });
     expect(await models("?agent=gemini&again=1")).toEqual({ models: [{ id: "new", label: "new" }], efforts: [] });
     expect(await models("?agent=gemini")).toEqual({ models: [{ id: "new", label: "new" }], efforts: [] });
-    expect(runs()).toHaveLength(2);
+    expect(runs()).toHaveLength(4); // CLI and ACP for each of the two uncached probes.
   });
 
-  it("runs only one agent when ordinary and refresh requests overlap", async () => {
+  it("shares one probe when ordinary and refresh requests overlap", async () => {
     install("gemini");
     setResult(legacy("classic"));
 
     const responses = await Promise.all([ask(handler, "?agent=gemini"), ask(handler, "?agent=gemini&again=1")]);
 
     expect(responses.map((response) => response.status)).toEqual([200, 200]);
-    expect(runs()).toHaveLength(1);
+    expect(runs()).toHaveLength(2); // One CLI attempt and one ACP fallback.
   });
 
   it("does not cache a failed probe", async () => {

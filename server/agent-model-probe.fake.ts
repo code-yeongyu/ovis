@@ -8,10 +8,21 @@ if (log === undefined || fixture === undefined || readdirSync(process.cwd()).len
 const args = process.argv.slice(2);
 const codex = args.join(" ") === "app-server";
 const acp = args.join(" ") === "--acp";
-if (!codex && !acp) process.exit(1);
+const cli = args.join(" ") === "--list-models --output-format json";
+if (!codex && !acp && !cli) process.exit(1);
 appendFileSync(log, `${JSON.stringify({ pid: process.pid, cwd: process.cwd() })}\n`);
 
-const configured: { readonly pages?: readonly object[]; readonly session?: object; readonly stall?: boolean } = JSON.parse(readFileSync(fixture, "utf8"));
+const configured: {
+  readonly pages?: readonly object[];
+  readonly session?: object;
+  readonly stall?: boolean;
+  readonly cli?: { readonly output: string; readonly status?: number };
+} = JSON.parse(readFileSync(fixture, "utf8"));
+if (cli) {
+  if (configured.cli === undefined) process.exit(1);
+  await Bun.write(Bun.stdout, configured.cli.output);
+  process.exit(configured.cli.status ?? 0);
+}
 if (configured.stall) process.on("SIGTERM", () => { /* an agent that does not stop while waiting on its provider */ });
 
 let initialized = false, notified = false, page = 0;
