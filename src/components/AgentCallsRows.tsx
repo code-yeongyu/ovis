@@ -3,10 +3,26 @@ import { Network, ShieldCheck, Users, X } from "lucide-react";
 
 import type { AgentCatalogRow } from "../../shared/agent-catalog.ts";
 import { CALLABLE_HARNESSES, UNASKED_HARNESSES, harnessToolSetting, type HarnessToolSetting } from "../../shared/harness-tool.ts";
-import { alwaysPairs, revokeAlwaysPair, savePreferences, type AlwaysPair } from "../lib/api.ts";
+import { alwaysPairs, fetchAgentCatalog, revokeAlwaysPair, savePreferences, type AlwaysPair } from "../lib/api.ts";
 import { useT } from "../lib/i18n.ts";
+import { useMachineId } from "../lib/machineContext.tsx";
 import { useSettings } from "../lib/settings.ts";
 import { ChipToggles, SettingsGroup, SettingsRow, Toggle } from "./SettingsControls.tsx";
+
+/** Settings → Agent calls: listed only for this PC on herdr-core; a Windows PC does not offer it yet */
+export function AgentCallsPage({ watching }: { watching: boolean }) {
+  const machineId = useMachineId();
+  const [catalog, setCatalog] = useState<{ agents: readonly AgentCatalogRow[]; windows: boolean } | null>(null);
+  useEffect(() => {
+    const abort = new AbortController();
+    fetchAgentCatalog(machineId, abort.signal).then(
+      (answer) => setCatalog({ agents: answer.agents, windows: answer.platform === "windows" }),
+      () => { if (!abort.signal.aborted) setCatalog({ agents: [], windows: false }); },
+    );
+    return () => abort.abort();
+  }, [machineId]);
+  return catalog === null || catalog.windows ? null : <AgentCallsRows agents={catalog.agents} watching={watching} />;
+}
 
 /**
  * Whether an agent Ovis starts on this PC may start other agents and give them work (docs/harness-tool.md). Off, it may

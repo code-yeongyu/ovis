@@ -20,7 +20,6 @@ import { useSettings } from "../lib/settings.ts";
 import { openSetupGuide } from "../lib/setupGuide.ts";
 import { canSignInAgain, glanceWindow, isHubAccount, isSignIn, meterText, moveInOrder, orderProviders, PROVIDER_MARK, PROVIDER_NAME, recordedBy, recordedNote, usageName, useStatuslineSwitch, useUsage, windowLabel } from "../lib/usage.ts";
 import { userErrorMessage, type UserError } from "../lib/userError.ts";
-import { AgentCallsRows } from "./AgentCallsRows.tsx";
 import { AgentMark } from "./AgentMark.tsx";
 import { AgentTile } from "./AgentTile.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
@@ -37,8 +36,6 @@ type Translate = ReturnType<typeof useT>;
 export interface AgentsSettingsProps {
   /** a watching device reads the page, but installs, signs in and adds nothing */
   watching: boolean;
-  /** this PC serves herdr-core, whose agents Ovis can give the tool to start other agents */
-  agentCalls?: boolean;
   onLocalLogin: (paneId: string) => void;
   onOpenPane: (machineId: string, paneId: string) => void;
   onOpenGuide: () => void;
@@ -402,7 +399,7 @@ function SectionHead({ children }: { children?: ReactNode }) {
   return <div className="agents-head">{children}</div>;
 }
 
-export function AgentsSettings({ watching, agentCalls = false, onLocalLogin, onOpenPane, onOpenGuide, view = "agents" }: AgentsSettingsProps) {
+export function AgentsSettings({ watching, onLocalLogin, onOpenPane, onOpenGuide, view = "agents" }: AgentsSettingsProps) {
   const accountsView = view === "accounts";
   const t = useT();
   const { settings } = useSettings();
@@ -486,7 +483,6 @@ export function AgentsSettings({ watching, agentCalls = false, onLocalLogin, onO
   return (
     <SettingsBare.Provider value={true}>
       {!accountsView && <>
-      {local && agentCalls && catalog?.windows !== true && <AgentCallsRows agents={agents ?? []} watching={watching} />}
       {/* the first-run guide again (lib/setupGuide.ts): it sets up this PC, and a watching device is never shown it */}
 
       <section className="settings-section" data-section="agents-installed" tabIndex={-1} aria-label={t("On this PC")}>
