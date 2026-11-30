@@ -6,5 +6,5 @@
   key bar shows the same preview while you change the keys.
 - Settings → Models lines the model and effort boxes up in two columns, names them, and offers the
   models an agent lists as a choice, with **Other model…** to type one. The list comes from the
-  agent itself: Codex's app server, an ACP agent's session, or the CLI's own model list (Grok,
-  Command Code, Gemini, Devin, Oh My Pi, Letta); Claude Code offers its aliases.
+  agent itself without opening a session: Codex's app server or the CLI's own model list (Grok,
+  Command Code, Devin, Oh My Pi, Letta); Claude Code offers its aliases. Not on Windows yet.
