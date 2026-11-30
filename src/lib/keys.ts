@@ -60,12 +60,19 @@ const DUBEOLSIK: Readonly<Record<string, string>> = Object.fromEntries(
 );
 
 /**
- * The key a phone's Korean keyboard means by the jamo it starts to compose: a soft keyboard sends no
- * key position (no `code`), so ㅊ under the key bar's Ctrl is Ctrl+C only by the layout's own map.
- * Null for anything but one jamo of the two-set layout.
+ * The jamo a multi-tap Korean phone layout (cheonjiin, naratgeul) shows on a key's first tap, before
+ * a second tap or a stroke key makes it another one: such a jamo says nothing about the key pressed.
+ */
+const MULTI_TAP_FIRST = new Set([..."ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅏㅓㅗㅜㅡㅣㆍ"]);
+
+/**
+ * The key a phone's Korean keyboard means by the jamo a composition starts with: a soft keyboard sends
+ * no key position (no `code`), so ㅊ under the key bar's Ctrl is Ctrl+C only by the two-set layout's
+ * own map. Null for anything else, and for a jamo a multi-tap layout also starts with (ㅇ there is
+ * on its way to ㅁ, and Ctrl+D would end the shell).
  */
 export function dubeolsikKey(text: string): string | null {
-  return Object.hasOwn(DUBEOLSIK, text) ? DUBEOLSIK[text]! : null;
+  return Object.hasOwn(DUBEOLSIK, text) && !MULTI_TAP_FIRST.has(text) ? DUBEOLSIK[text]! : null;
 }
 
 /** Send logical chords to Herdr, which owns the target pane's keyboard protocol.

@@ -303,7 +303,7 @@
   /* three rows in the room above the bar (KeyPanel sets it), at most thumb-sized */
   grid-auto-rows: min(
     calc(1.25 * var(--touch-target)),
-    calc((var(--key-panel-room, 100dvh) - 2 * var(--space-1-5) - 2 * var(--space-1) - 2 * var(--hairline)) / 3)
+    max(0px, calc((var(--key-panel-room, 100dvh) - 2 * var(--space-1-5) - 2 * var(--space-1) - 2 * var(--hairline)) / 3))
   );
   gap: var(--space-1);
 }

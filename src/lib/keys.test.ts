@@ -31,15 +31,19 @@ describe("physicalKey", () => {
 describe("dubeolsikKey", () => {
   it("names the key a phone's two-set Korean keyboard puts a jamo on, Shift's jamo included, and nothing else", () => {
     expect(dubeolsikKey("ㅊ")).toBe("c");
-    expect(dubeolsikKey("ㅁ")).toBe("a");
-    expect(dubeolsikKey("ㅡ")).toBe("m");
-    expect(dubeolsikKey("ㅂ")).toBe("q");
+    expect(dubeolsikKey("ㅋ")).toBe("z");
+    expect(dubeolsikKey("ㅠ")).toBe("b");
     expect(dubeolsikKey("ㅉ")).toBe("w");
     expect(dubeolsikKey("ㅖ")).toBe("p");
     expect(dubeolsikKey("차")).toBeNull();
     expect(dubeolsikKey("ㄳ")).toBeNull();
     expect(dubeolsikKey("c")).toBeNull();
     expect(dubeolsikKey("ㅊㅏ")).toBeNull();
+  });
+
+  it("names no key for a jamo a multi-tap layout's first tap also shows", () => {
+    // ㅇ is Ctrl+D on the two-set layout, but cheonjiin's first tap on the way to ㅁ; ㅡ would be Ctrl+M, an Enter
+    for (const jamo of ["ㄱ", "ㄴ", "ㄷ", "ㄹ", "ㅁ", "ㅂ", "ㅅ", "ㅇ", "ㅈ", "ㅏ", "ㅓ", "ㅗ", "ㅜ", "ㅡ", "ㅣ"]) expect(dubeolsikKey(jamo)).toBeNull();
   });
 });
 

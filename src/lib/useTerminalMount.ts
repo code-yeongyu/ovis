@@ -296,9 +296,17 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       if (inputScreen) inputScreenResize.observe(inputScreen);
       let compositionEndTimer: number | null = null;
       compositionCommitPendingRef.current = false;
+      // a jamo sent as its chord under the bar's Ctrl or Alt (compositionUpdate), the one whose commit is still to
+      // drop, and whether the composition has shown its first jamo yet
+      let jamoChord: { jamo: string; chord: string } | null = null;
+      let jamoSent: string | null = null;
+      let compositionFirst = false;
       const compositionStart = () => {
         if (compositionEndTimer !== null) window.clearTimeout(compositionEndTimer);
         compositionEndTimer = null;
+        // the next key's composition: an input method that dropped the last one without a commit leaves nothing to drop
+        jamoSent = null;
+        compositionFirst = true;
         compositionCommitPendingRef.current = false;
         setComposing(true);
       };
@@ -316,11 +324,13 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
       // A phone's Korean keyboard composes the key pressed under the bar's Ctrl or Alt (ㅊ, where Ctrl+C was
       // meant) and lets nothing out until the next key: the jamo goes out at once as its key's chord. The
       // blur and focus end the composition with the keyboard left up, and its commit, that jamo, is dropped.
-      let jamoChord: { jamo: string; chord: string } | null = null;
-      let jamoSent: string | null = null;
+      // Only a composition's first jamo, and only one the two-set layout alone starts with (dubeolsikKey): a
+      // multi-tap layout's later taps make other jamo of the same composition.
       const compositionUpdate = (event: CompositionEvent): void => {
+        const first = compositionFirst;
+        compositionFirst = false;
         const modifiers = modifiersRef.current;
-        const key = coarseRef.current && (modifiers.ctrl || modifiers.alt) && !term.options.disableStdin ? dubeolsikKey(event.data) : null;
+        const key = first && coarseRef.current && (modifiers.ctrl || modifiers.alt) && !term.options.disableStdin ? dubeolsikKey(event.data) : null;
         const chord = key === null ? null : terminalChord(key, modifiers);
         if (chord === null) return;
         jamoChord = { jamo: event.data, chord };
