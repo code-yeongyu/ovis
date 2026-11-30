@@ -1,7 +1,8 @@
 # FAP in Ovis
 
-FAP is Sisyphus Labs' protocol for running agents in the background: the spec is
-[`references/fap.md` in sisyphuslabs/omo-harness-skill](https://github.com/sisyphuslabs/omo-harness-skill/blob/main/references/fap.md).
+FAP (for agent protocol) is the specification by [Sisyphus Labs](https://github.com/sisyphuslabs) for
+running agents in the background.
+<!-- TODO: link https://github.com/sisyphuslabs/fap here once it is public. -->
 Ovis follows that spec for what a caller sees and keeps its own implementation and safety layer.
 This page lists only what Ovis adds and where it differs; for the calls themselves, read the spec.
 How a child is run and held is in [Ask another coding agent](harness-tool.md), the design record and
