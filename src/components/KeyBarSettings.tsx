@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { ChevronDown, ChevronUp, FoldVertical, GripVertical, Hand, History, Keyboard, MessageSquareText, Move, Paperclip, Plus, TextQuote, Vibrate, X } from "lucide-react";
 
 import "./KeyBarSettings.css";
@@ -25,19 +25,29 @@ function PhonePreview({ keyboard, bar }: { keyboard: boolean; bar: "keys" | "fol
   );
 }
 
-const LAYOUT_PREVIEW_CAPS = 12;
 
 /** a layout on a tiny phone: a terminal, the bar as the phone draws it (Lean floats as one rounded row, the others
  *  sit flat and run off the edge where they scroll, the keyboard key pinned at the end), and the keyboard under it */
 function LayoutPreview({ items, floating }: { items: readonly KeyBarItem[]; floating: boolean }) {
+  // the row slides like the phone's: a finger scrolls it natively, a mouse drags it
+  const drag = useRef<{ x: number; left: number } | null>(null);
+  const onPointerDown = (event: ReactPointerEvent<HTMLSpanElement>): void => {
+    if (event.pointerType !== "mouse") return;
+    drag.current = { x: event.clientX, left: event.currentTarget.scrollLeft };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const onPointerMove = (event: ReactPointerEvent<HTMLSpanElement>): void => {
+    if (drag.current !== null) event.currentTarget.scrollLeft = drag.current.left - (event.clientX - drag.current.x);
+  };
+  const stop = (): void => { drag.current = null; };
   return (
     <span className="key-bar-mock" data-floating={floating ? "" : undefined} aria-hidden="true">
       <span className="key-bar-mock-screen">
         <span className="key-bar-mock-line" /><span className="key-bar-mock-line" /><span className="key-bar-mock-line" />
       </span>
       <span className="key-bar-mock-bar">
-        <span className="key-bar-mock-row">
-          {items.slice(0, LAYOUT_PREVIEW_CAPS).map((item) => (
+        <span className="key-bar-mock-row" onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={stop} onPointerCancel={stop}>
+          {items.map((item) => (
             <span className="key-bar-mock-cap" key={keyBarItemId(item)}>
               {item.type === "panel" ? item.panel === "arrows" ? <Move /> : item.panel === "replies" ? <TextQuote /> : <History /> : keyBarItemLabel(item)}
             </span>
@@ -275,6 +285,7 @@ export function KeyBarSettings() {
     <div className="key-bar-settings">
       <KeyBarToggles />
       <p className="settings-hint">{t("Choose the keys and their order under the terminal. Swipe the bar sideways to reach them all; the mic and the keyboard key stay at its right end.")}</p>
+      <div className="key-bar-preview"><LayoutPreview items={items} floating={keyBarLayoutOf(items) === "lean"} /></div>
       <ol ref={listRef} className="key-bar-settings-list" aria-label={t("Key bar keys")}>
         {items.map((item, index) => {
           const name = item.type === "panel" ? panelName(item.panel) : keyBarItemLabel(item);

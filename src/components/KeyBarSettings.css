@@ -303,14 +303,23 @@
   background: var(--bg-panel);
 }
 
-/* keys the row cannot hold run off its end, where the phone scrolls them */
+/* keys the row cannot hold run off its end and slide into view, as on the phone */
 .key-bar-mock-row {
   display: flex;
   flex: 1 1 auto;
   gap: var(--space-half);
   min-width: 0;
-  overflow: hidden;
-  mask-image: linear-gradient(to right, currentColor calc(100% - var(--space-3)), transparent);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  touch-action: pan-x;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.key-bar-mock-row::-webkit-scrollbar {
+  display: none;
 }
 
 .key-bar-mock-cap {
@@ -340,10 +349,6 @@
   padding: var(--space-half);
   border: var(--hairline) solid var(--border);
   border-radius: var(--radius-pill);
-}
-
-.key-bar-mock[data-floating] .key-bar-mock-row {
-  mask-image: none;
 }
 
 .key-bar-mock[data-floating] .key-bar-mock-cap {
