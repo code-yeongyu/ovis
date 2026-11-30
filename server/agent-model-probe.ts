@@ -3,6 +3,7 @@ import type { AgentModelChoice, AgentModels } from "../shared/agent-models.ts";
 import { record } from "./acp/messages.ts";
 import { modelPage } from "./approvals/codex-models.ts";
 import { cliModelList } from "./agent-model-cli.ts";
+import { hcMachine } from "./herdr-core/runtime.ts";
 
 /**
  * The models an installed agent lists, asked without opening a session, so nothing is left in the agent's own state:
@@ -139,7 +140,8 @@ async function probeCli(executable: string, args: readonly string[], parse: (out
 }
 
 export async function probeAgentModels(agent: string, locate: LocateAgentBinary): Promise<AgentModels | null> {
-  if (!ownGroup) return null;
+  // a core that serves another machine runs its agents there: this PC's binaries would answer for the wrong one
+  if (!ownGroup || hcMachine() !== null) return null;
   const signal = AbortSignal.timeout(AGENT_MODEL_PROBE_MS);
   if (agent === "codex") {
     const codex = await locate(agent, "codex");

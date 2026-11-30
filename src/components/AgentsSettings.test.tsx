@@ -110,6 +110,7 @@ test("picks Codex's launch model from the list Codex gives, and takes a typed on
     shown.dispatchEvent(new page.window.Event("change", { bubbles: true }) as unknown as Event);
   });
   expect(page.one("#settings-codex-launch-model")).toBeInstanceOf(page.window.HTMLInputElement);
+  expect(page.window.document.activeElement?.id).toBe("settings-codex-launch-model");
   // Claude lists none here: its row offers the aliases its launch is known to take
   expect([...page.one<HTMLSelectElement>("select#settings-claude-launch-model").options].map((option) => option.value)).toEqual(["", "sonnet", "opus", "haiku", " other"]);
 }));

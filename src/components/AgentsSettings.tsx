@@ -95,6 +95,10 @@ export function LaunchDefaultRow({ agent, name, mark, model, effort, efforts, on
   }, [agent, fetchAgentModels, searching]);
   // once the box is typed in, it stays a box: a list that arrives late does not take the field from under the typing
   const [typing, setTyping] = useState(false);
+  // picking Other model swaps the select for the box: the keyboard goes with it, as it does not when a row first loads
+  const box = useRef<HTMLInputElement>(null);
+  const [toBox, setToBox] = useState(false);
+  useEffect(() => { if (toBox) { box.current?.focus(); setToBox(false); } }, [toBox]);
   const picking = listed !== null && !typing && (model === "" || listed.some((choice) => choice.id === model));
   const invalid = launchChoiceFault(agent, { model: draft }) === "model";
   const suggestions = listed?.map((choice) => choice.id) ?? modelSuggestions(agent);
@@ -104,14 +108,14 @@ export function LaunchDefaultRow({ agent, name, mark, model, effort, efforts, on
       condition={invalid ? <span id={`${modelId}-error`} className="settings-condition" role="alert">{t("One model name, without spaces.")}</span> : undefined}>
       <span className="models-controls">
         {picking ? <SettingsSelect id={modelId} aria-label={`${name} · ${t("Model")}`} value={model} onChange={(event) => {
-          if (event.target.value === OTHER_MODEL) { setTyping(true); return; }
+          if (event.target.value === OTHER_MODEL) { setTyping(true); setToBox(true); return; }
           setDraft(event.target.value);
           onModel(event.target.value);
         }}>
           <option value="">{t("Model")}: {t("Default")}</option>
           {listed.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
           <option value={OTHER_MODEL}>{t("Other model…")}</option>
-        </SettingsSelect> : <input id={modelId} className="input models-input" value={draft} placeholder={`${t("Model")}: ${t("Default")}`} aria-label={`${name} · ${t("Model")}`}
+        </SettingsSelect> : <input ref={box} id={modelId} className="input models-input" value={draft} placeholder={`${t("Model")}: ${t("Default")}`} aria-label={`${name} · ${t("Model")}`}
           list={suggestions.length > 0 ? `${modelId}-list` : undefined} aria-invalid={invalid || undefined} aria-describedby={invalid ? `${modelId}-error` : undefined}
           spellCheck={false} autoCapitalize="off" autoCorrect="off" autoComplete="off"
           onChange={(event) => {

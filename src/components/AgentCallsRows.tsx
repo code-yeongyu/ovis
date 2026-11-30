@@ -6,21 +6,31 @@ import { CALLABLE_HARNESSES, UNASKED_HARNESSES, harnessToolSetting, type Harness
 import { alwaysPairs, fetchAgentCatalog, revokeAlwaysPair, savePreferences, type AlwaysPair } from "../lib/api.ts";
 import { useT } from "../lib/i18n.ts";
 import { useMachineId } from "../lib/machineContext.tsx";
+import { userErrorMessage, type UserError } from "../lib/userError.ts";
 import { useSettings } from "../lib/settings.ts";
 import { ChipToggles, SettingsGroup, SettingsRow, Toggle } from "./SettingsControls.tsx";
 
 /** Settings → Agent calls: listed only for this PC on herdr-core; a Windows PC does not offer it yet */
 export function AgentCallsPage({ watching }: { watching: boolean }) {
   const machineId = useMachineId();
+  const t = useT();
   const [catalog, setCatalog] = useState<{ agents: readonly AgentCatalogRow[]; windows: boolean } | null>(null);
+  const [failed, setFailed] = useState<UserError | null>(null);
+  const [reads, setReads] = useState(0);
   useEffect(() => {
     const abort = new AbortController();
+    setFailed(null);
     fetchAgentCatalog(machineId, abort.signal).then(
       (answer) => setCatalog({ agents: answer.agents, windows: answer.platform === "windows" }),
-      () => { if (!abort.signal.aborted) setCatalog({ agents: [], windows: false }); },
+      (reason: unknown) => { if (!abort.signal.aborted) setFailed(userErrorMessage(reason)); },
     );
     return () => abort.abort();
-  }, [machineId]);
+  }, [machineId, reads]);
+  if (failed !== null && catalog === null) return (
+    <p className="settings-item settings-hint" role="alert">
+      {failed.message} <button type="button" className="btn btn-ghost" onClick={() => setReads((count) => count + 1)}>{t("Try again")}</button>
+    </p>
+  );
   return catalog === null || catalog.windows ? null : <AgentCallsRows agents={catalog.agents} watching={watching} />;
 }
 
