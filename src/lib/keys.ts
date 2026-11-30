@@ -53,28 +53,6 @@ export function physicalKey(key: string, code: string): string {
   return letter === undefined ? key : letter.toLowerCase();
 }
 
-/** Each jamo of the Korean two-set (dubeolsik) layout, Shift's included, and the Latin key it sits on. */
-const DUBEOLSIK: Readonly<Record<string, string>> = Object.fromEntries(
-  [..."ㅂqㅈwㄷeㄱrㅅtㅛyㅕuㅑiㅐoㅔpㅁaㄴsㅇdㄹfㅎgㅗhㅓjㅏkㅣlㅋzㅌxㅊcㅍvㅠbㅜnㅡmㅃqㅉwㄸeㄲrㅆtㅒoㅖp"]
-    .flatMap((char, index, chars) => index % 2 === 0 ? [[char, chars[index + 1]!]] : []),
-);
-
-/**
- * The jamo a multi-tap Korean phone layout (cheonjiin, naratgeul) shows on a key's first tap, before
- * a second tap or a stroke key makes it another one: such a jamo says nothing about the key pressed.
- */
-const MULTI_TAP_FIRST = new Set([..."ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅏㅓㅗㅜㅡㅣㆍ"]);
-
-/**
- * The key a phone's Korean keyboard means by the jamo a composition starts with: a soft keyboard sends
- * no key position (no `code`), so ㅊ under the key bar's Ctrl is Ctrl+C only by the two-set layout's
- * own map. Null for anything else, and for a jamo a multi-tap layout also starts with (ㅇ there is
- * on its way to ㅁ, and Ctrl+D would end the shell).
- */
-export function dubeolsikKey(text: string): string | null {
-  return Object.hasOwn(DUBEOLSIK, text) && !MULTI_TAP_FIRST.has(text) ? DUBEOLSIK[text]! : null;
-}
-
 /** Send logical chords to Herdr, which owns the target pane's keyboard protocol.
  * A plus or space needs a name because Herdr's chord parser splits on '+' and trims.
  * Keep the typed symbol: the phone's layout already chose it; don't assume US Shift.

@@ -204,54 +204,7 @@ await withDemoBrowser({ tempPrefix: "herdr-key-bar-pinned-history-", afterTransp
     await custom.close();
   }
 
-  // 4. A phone's Korean keyboard composes the key pressed under the bar's Ctrl: ㅊ (on C) is Ctrl+C at
-  // once, the jamo itself never typed, and the next jamo is typed as itself
-  const korean = await newContext(phone);
-  try {
-    const page = await openPane(korean, baseUrl, [...KEY_BAR_LEAN_ITEMS, { type: "modifier", modifier: "alt" }]);
-    const cdp = await korean.newCDPSession(page);
-    await page.locator(".xterm-helper-textarea").focus();
-    const ctrl = page.locator('.key-bar .key[data-key="Control"]');
-    await ctrl.tap();
-    await page.waitForFunction(() => document.querySelector('.key-bar .key[data-key="Control"]')?.getAttribute("data-latch") === "once", undefined, { timeout: 5_000 });
-    const before = (await framesOf(page)).length;
-    await cdp.send("Input.imeSetComposition", { text: "ㅊ", selectionStart: 1, selectionEnd: 1 });
-    await page.waitForFunction((count) => (window as unknown as { keyBarFrames: Frame[] }).keyBarFrames.length > count, before, { timeout: 5_000 });
-    assert.equal(await ctrl.getAttribute("data-latch"), null, "the chord takes the Ctrl it was pressed under");
-    await cdp.send("Input.insertText", { text: "ㅏ" });
-    await page.waitForFunction((count) => (window as unknown as { keyBarFrames: Frame[] }).keyBarFrames.length > count + 1, before, { timeout: 5_000 });
-    const sent = (await framesOf(page)).slice(before);
-    assert.deepEqual(sent.map((frame) => frame.keys?.join() ?? frame.text), ["ctrl+c", "ㅏ"], `ㅊ under Ctrl is Ctrl+C, and the next jamo is typed: ${JSON.stringify(sent)}`);
-    console.log("PASS a Korean phone keyboard's ㅊ under the bar's Ctrl sends Ctrl+C at once");
-
-    // ㅇ is Ctrl+D on the two-set layout, but a multi-tap layout's first tap on the way to ㅁ: no chord
-    // goes, and the jamo is typed once the keyboard lets it out
-    await ctrl.tap();
-    await page.waitForFunction(() => document.querySelector('.key-bar .key[data-key="Control"]')?.getAttribute("data-latch") === "once", undefined, { timeout: 5_000 });
-    const beforeAmbiguous = (await framesOf(page)).length;
-    await cdp.send("Input.imeSetComposition", { text: "ㅇ", selectionStart: 1, selectionEnd: 1 });
-    await cdp.send("Input.insertText", { text: "ㅁ" });
-    await page.waitForFunction((count) => (window as unknown as { keyBarFrames: Frame[] }).keyBarFrames.length > count, beforeAmbiguous, { timeout: 5_000 });
-    const ambiguous = (await framesOf(page)).slice(beforeAmbiguous);
-    assert.deepEqual(ambiguous.map((frame) => frame.keys?.join() ?? frame.text), ["ㅁ"], `a multi-tap first jamo sends no chord: ${JSON.stringify(ambiguous)}`);
-
-    // Alt too: ㅋ (on Z) is Alt+Z. The Ctrl left on by ㅇ is put off first (its lock, then off)
-    await ctrl.tap();
-    await ctrl.tap();
-    await page.waitForFunction(() => document.querySelector('.key-bar .key[data-key="Control"]')?.getAttribute("data-latch") === null, undefined, { timeout: 5_000 });
-    await page.locator('.key-bar .key[data-key="Alt"]').tap();
-    const beforeAlt = (await framesOf(page)).length;
-    await cdp.send("Input.imeSetComposition", { text: "ㅋ", selectionStart: 1, selectionEnd: 1 });
-    await page.waitForFunction((count) => (window as unknown as { keyBarFrames: Frame[] }).keyBarFrames.length > count, beforeAlt, { timeout: 5_000 });
-    assert.deepEqual((await framesOf(page)).slice(beforeAlt).map((frame) => frame.keys?.join() ?? frame.text), ["alt+z"], "ㅋ under Alt is Alt+Z");
-
-    console.log("PASS a jamo a multi-tap layout starts with sends no chord, and Alt takes a jamo as Ctrl does");
-    noPageErrors(page);
-  } finally {
-    await korean.close();
-  }
-
-  // 5. A short screen (a cover screen with its keyboard up) shrinks the arrow pad into the room above
+  // 4. A short screen (a cover screen with its keyboard up) shrinks the arrow pad into the room above
   // the bar: never over the bar and the key that closes it
   const short = await newContext({ ...phone, viewport: { width: 360, height: 220 } });
   try {
