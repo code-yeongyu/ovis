@@ -9,7 +9,7 @@ import { loadSettings, useSettings } from "../lib/settings.ts";
 import { useT } from "../lib/i18n.ts";
 import { edgeScrollStep, rowAt } from "../lib/touchReorder.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
-import { SettingsBare, SettingsGroup, SettingsRow, Toggle } from "./SettingsControls.tsx";
+import { Segmented, SettingsBare, SettingsGroup, SettingsRow, Toggle } from "./SettingsControls.tsx";
 
 const MODIFIERS: readonly (keyof StickyModifiers)[] = ["ctrl", "alt", "shift"];
 const MODIFIER_CAPS: Record<keyof StickyModifiers, string> = { ctrl: "Ctrl", alt: "Alt", shift: "Shift" };
@@ -27,16 +27,25 @@ function PhonePreview({ keyboard, bar }: { keyboard: boolean; bar: "keys" | "fol
 
 const LAYOUT_PREVIEW_CAPS = 12;
 
-/** a layout's keys as tiny caps, the way the bar draws them */
-function LayoutPreview({ items }: { items: readonly KeyBarItem[] }) {
+/** a layout on a tiny phone: a terminal, the bar as the phone draws it (Lean floats as one rounded row, the others
+ *  sit flat and run off the edge where they scroll, the keyboard key pinned at the end), and the keyboard under it */
+function LayoutPreview({ items, floating }: { items: readonly KeyBarItem[]; floating: boolean }) {
   return (
-    <span className="key-bar-layout-preview" aria-hidden="true">
-      {items.slice(0, LAYOUT_PREVIEW_CAPS).map((item) => (
-        <span className="key-bar-layout-cap" key={keyBarItemId(item)}>
-          {item.type === "panel" ? item.panel === "arrows" ? <Move /> : item.panel === "replies" ? <TextQuote /> : <History /> : keyBarItemLabel(item)}
+    <span className="key-bar-mock" data-floating={floating ? "" : undefined} aria-hidden="true">
+      <span className="key-bar-mock-screen">
+        <span className="key-bar-mock-line" /><span className="key-bar-mock-line" /><span className="key-bar-mock-line" />
+      </span>
+      <span className="key-bar-mock-bar">
+        <span className="key-bar-mock-row">
+          {items.slice(0, LAYOUT_PREVIEW_CAPS).map((item) => (
+            <span className="key-bar-mock-cap" key={keyBarItemId(item)}>
+              {item.type === "panel" ? item.panel === "arrows" ? <Move /> : item.panel === "replies" ? <TextQuote /> : <History /> : keyBarItemLabel(item)}
+            </span>
+          ))}
         </span>
-      ))}
-      {items.length > LAYOUT_PREVIEW_CAPS && <span className="key-bar-layout-cap">…</span>}
+        <span className="key-bar-mock-cap"><Keyboard /></span>
+      </span>
+      <span className="key-bar-mock-keyboard" />
     </span>
   );
 }
@@ -56,19 +65,20 @@ export function KeyBarLayouts({ onEdit }: { onEdit: () => void }) {
     const stored = loadSettings();
     if (layout !== keyBarLayoutOf(stored.keyBarItems)) update(chooseKeyBarLayout(layout, stored.keyBarItems, stored.keyBarCustomItems));
   };
-  const layouts: { value: KeyBarLayout; name: string; items: readonly KeyBarItem[] | null }[] = [
-    { value: "lean", name: t("Lean|key bar layout"), items: KEY_BAR_LEAN_ITEMS },
-    { value: "full", name: t("All keys|key bar layout"), items: DEFAULT_KEY_BAR_ITEMS },
-    { value: "custom", name: t("Custom|key bar layout"), items: customItems },
-  ];
+  return <Segmented<KeyBarLayout> label={t("Key bar layout")} value={current} onChange={choose} options={[
+    { value: "lean", label: t("Lean|key bar layout") },
+    { value: "full", label: t("All keys|key bar layout") },
+    { value: "custom", label: t("Custom|key bar layout") },
+  ]} />;
+}
+
+/** the chosen layout on the bottom of a phone, near its real size, under Settings → Terminal's layout row */
+export function KeyBarLayoutPreview() {
+  const { settings } = useSettings();
+  const current = keyBarLayoutOf(settings.keyBarItems);
   return (
-    <div className="key-bar-layouts" role="group" aria-label={t("Key bar layout")}>
-      {layouts.map((layout) => (
-        <button type="button" className="key-bar-layout" key={layout.value} aria-pressed={current === layout.value} onClick={() => choose(layout.value)}>
-          <span className="key-bar-layout-name">{layout.name}</span>
-          {layout.items === null ? <span className="key-bar-layout-hint">{t("Edit key bar")}</span> : <LayoutPreview items={layout.items} />}
-        </button>
-      ))}
+    <div className="key-bar-preview">
+      <LayoutPreview items={current === "lean" ? KEY_BAR_LEAN_ITEMS : current === "full" ? DEFAULT_KEY_BAR_ITEMS : settings.keyBarItems} floating={current === "lean"} />
     </div>
   );
 }
