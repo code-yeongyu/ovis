@@ -45,14 +45,15 @@ export const ACP_LAUNCH_HARNESSES: readonly string[] = AGENT_DESCRIPTIONS.filter
  * the launch pins, a hook tells, or which has none (FAP open decision 4). A wire with neither is a person's TUI only.
  */
 export const TERMINAL_HARNESSES: readonly string[] = AGENT_DESCRIPTIONS.map(d => d.id).filter(id => { const wire = terminalWire(id); return wire !== null && modeHeld(wire); });
-/** Every kind an agent may be granted, by either wire. */
-export const CALLABLE_HARNESSES: readonly string[] = [...new Set([...ACP_LAUNCH_HARNESSES, ...TERMINAL_HARNESSES])];
+const nativeHarnesses = AGENT_DESCRIPTIONS.filter(d => d.wires.some(w => w.wire === "fap")).map(d => d.id);
+/** All first-class kinds a person can grant. User-installed native specs are resolved locally by the hub. */
+export const CALLABLE_HARNESSES: readonly string[] = [...new Set([...ACP_LAUNCH_HARNESSES, ...TERMINAL_HARNESSES, ...nativeHarnesses])];
 /**
  * The ones whose first wire has no permission modes and runs every action without asking: never callable by default,
  * only once a person grants them in Settings.
  */
 export const UNASKED_HARNESSES: readonly string[] = CALLABLE_HARNESSES.filter(id => (acpWire(id)?.modes.none ?? terminalWire(id)?.mode.none) === true);
-export const HARNESS_TOOL_DEFAULT: HarnessToolSetting = { level: "start", depth: 1, harnesses: CALLABLE_HARNESSES.filter(id => !UNASKED_HARNESSES.includes(id)) };
+export const HARNESS_TOOL_DEFAULT: HarnessToolSetting = { level: "start", depth: 1, harnesses: CALLABLE_HARNESSES.filter(id => !UNASKED_HARNESSES.includes(id) && !nativeHarnesses.includes(id)) };
 export const HARNESS_TOOL_OFF: HarnessToolSetting = { level: "off", depth: 1, harnesses: [] };
 export function parseHarnessSetting(stored: unknown): HarnessToolSetting | null {
   if (!isRecord(stored) || !Object.keys(stored).every(k => ["level","depth","harnesses","lead"].includes(k))) return null;
