@@ -28,7 +28,8 @@ import { handleArtifactsRequest } from "./claude-artifacts.ts";
 import { handleBtwRequest } from "./omp-btw.ts";
 import { AGENT_MODELS_PATH } from "../shared/agent-models.ts";
 import { AGENT_MODEL_PROBE_MS } from "./agent-model-probe.ts";
-import { handleAgentModelsRequest } from "./agent-models.ts";
+import { createAgentModelsHandler } from "./agent-models.ts";
+import { AGENT_CATALOG, catalogPlatform } from "../shared/agent-catalog.ts";
 import { handlePaneModelRequest, paneModelControl } from "./pane-model.ts";
 import { paneTranscript } from "./conversation.ts";
 import { ConversationUnavailable } from "./conversation-shared.ts";
@@ -216,6 +217,15 @@ export interface ServerContext {
 const tailscaleCli = (ctx: ServerContext): string | null => ctx.services.tailscaleBinary !== undefined ? ctx.services.tailscaleBinary : tailscaleBinary();
 
 const OTHER_MACHINE_FILES = /^\/api\/(?:fs\/|pane\/(?:files|docs|image)$|workspace\/(?:diff\/|git\/|directories$|pr(?:$|\/)))/;
+
+/** one handler for the server's life, so the lists it keeps outlive a request; binaries found as the agent catalog finds them */
+let agentModels: ReturnType<typeof createAgentModelsHandler> | null = null;
+function agentModelsHandler(detector: AgentDetector): ReturnType<typeof createAgentModelsHandler> {
+  const platform = catalogPlatform(process.platform);
+  agentModels ??= createAgentModelsHandler((agent, binary) => detector.executable(binary,
+    platform === null ? [] : AGENT_CATALOG.find((entry) => entry.id === agent)?.detect.install_dirs?.[platform] ?? [], platform));
+  return agentModels;
+}
 
 export async function handleRequest(request: Request, ctx: ServerContext): Promise<Response | undefined> {
   const { options, hostname, token, bridgeToken, bootId, devices, preferences, herdrSidebar, identityOf, serveOnly, portalGuards, shellAgents, agentDetector, agentOffered, agentInstaller, openCodeState, approvals, acp, cliProxyRoutes, usageLogin, usage, voice, browserSnapshot, core, seen, piReader, orderSequence, clientConnectionLog, requestLog, portalStartupResult, portalStartup } = ctx.services;
@@ -452,7 +462,9 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
   const ownLink = relayPeer?.provisional === true && request.method === "POST" && pathname === "/api/account/link";
   // a FAP call (POST /api/fap) answers a watching device its view calls itself and refuses it the rest (AgentToolHub.device)
   const fapCall = pathname === "/api/fap";
-  if (readOnly && (fileRead || directoryListing || repositoryDiff || pullRequest || sessionHistory || commandRows || paneFiles || pluginRun || worktreeList || pairingDigits || mutating && !ownPreferences && !ownLink && !fapCall)) {
+  // asking an agent for its models starts it on the PC: a watching device asks none, here or through this PC
+  const modelList = /^\/api\/(?:machines\/[^/]+\/)?agents\/models$/.test(pathname);
+  if (readOnly && (modelList || fileRead || directoryListing || repositoryDiff || pullRequest || sessionHistory || commandRows || paneFiles || pluginRun || worktreeList || pairingDigits || mutating && !ownPreferences && !ownLink && !fapCall)) {
     setRequestRoute("watch-refusal");
     return jsonResponse({ error: { code: "read_only", message: "this device can only watch" } }, 403);
   }
@@ -1143,7 +1155,7 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
 
   if (pathname === AGENT_MODELS_PATH) {
     ctx.timeout(request, AGENT_MODEL_PROBE_MS / 1_000 + 5);
-    return handleAgentModelsRequest(request, url);
+    return agentModelsHandler(agentDetector)(request, url);
   }
 
   if (pathname.startsWith("/api/pane/prompt")) {

@@ -32,6 +32,7 @@ import { BrowserPage } from "./SettingsBrowserPage.tsx";
 import { ModelsPage, PermissionsPage, UsagePage } from "./SettingsAgentTopics.tsx";
 import { AgentCallsPage } from "./AgentCallsRows.tsx";
 import { useMachineId } from "../lib/machineContext.tsx";
+import { useLocalPcOnWindows } from "../lib/localPlatform.ts";
 import type { MemoryView } from "../../shared/memory.ts";
 import { waitingNotes } from "../lib/memory.ts";
 import { useSheetSwipe } from "../lib/sheets.ts";
@@ -116,7 +117,9 @@ const PAGES: readonly { id: SettingsPage; icon: LucideIcon; group: PageGroup }[]
 export function useSettingsPages(agentCalls = false): readonly { id: SettingsPage; icon: LucideIcon; group: PageGroup }[] {
   const { settings } = useSettings();
   const phone = useTouchPhone();
-  return useMemo(() => PAGES.filter(({ id }) => (id !== "memory" || settings.memoryNotes) && (id !== "shortcuts" || !phone) && (id !== "agent-calls" || agentCalls)), [settings.memoryNotes, phone, agentCalls]);
+  const windows = useLocalPcOnWindows();
+  const calls = agentCalls && !windows;
+  return useMemo(() => PAGES.filter(({ id }) => (id !== "memory" || settings.memoryNotes) && (id !== "shortcuts" || !phone) && (id !== "agent-calls" || calls)), [settings.memoryNotes, phone, calls]);
 }
 
 /** the listed pages in their groups, each page keeping its place in the whole list for the arrow keys */

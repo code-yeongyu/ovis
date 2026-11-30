@@ -38,18 +38,6 @@ Docs:  https://commandcode.ai/docs/reference/cli/models`,
     ],
   },
   {
-    agent: "gemini",
-    output: `Available Gemini Models:
-
-auto (Auto)
-  Description:   Let Gemini CLI decide the best model for the task: gemini-2.5-pro, gemini-3.5-flash
-  Context limit: 1,048,576 input tokens / 65,536 output tokens
-
-gemini-2.5-pro (gemini-2.5-pro)
-  Context limit: 1,048,576 input tokens / 65,536 output tokens`,
-    models: [{ id: "auto", label: "Auto" }, { id: "gemini-2.5-pro", label: "gemini-2.5-pro" }],
-  },
-  {
     agent: "devin",
     output: '{"families":[{"family_uid":"anthropic","models":[{"model_uid":"claude-sonnet-4-5","label":"Claude Sonnet 4.5"}]}]}',
     models: [{ id: "claude-sonnet-4-5", label: "Claude Sonnet 4.5" }],

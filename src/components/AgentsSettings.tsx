@@ -79,7 +79,10 @@ export function LaunchDefaultRow({ agent, name, mark, model, effort, efforts, on
   // the models the agent itself lists (GET /api/agents/models), those a launch takes; else the names it is known to
   // take (Claude's aliases); null while unread or where there are none, and the box stays
   const [listed, setListed] = useState<readonly AgentModelChoice[] | null>(null);
+  // a search draws every page at once: asking starts the agent on the PC, so a row asks only when its page is open
+  const searching = useContext(SettingsQuery).length > 0;
   useEffect(() => {
+    if (searching) return;
     const abort = new AbortController();
     const known = modelSuggestions(agent).map((id) => ({ id, label: id }));
     setListed(null);
@@ -89,7 +92,8 @@ export function LaunchDefaultRow({ agent, name, mark, model, effort, efforts, on
     };
     fetchAgentModels(agent, abort.signal).then((answer) => take(answer?.models ?? []), () => take([]));
     return () => abort.abort();
-  }, [agent, fetchAgentModels]);
+  }, [agent, fetchAgentModels, searching]);
+  // once the box is typed in, it stays a box: a list that arrives late does not take the field from under the typing
   const [typing, setTyping] = useState(false);
   const picking = listed !== null && !typing && (model === "" || listed.some((choice) => choice.id === model));
   const invalid = launchChoiceFault(agent, { model: draft }) === "model";
@@ -113,6 +117,7 @@ export function LaunchDefaultRow({ agent, name, mark, model, effort, efforts, on
           onChange={(event) => {
             const next = event.target.value;
             setDraft(next);
+            setTyping(true);
             if (launchChoiceFault(agent, { model: next }) === null && next.trim() !== model) onModel(next.trim());
           }}
           // an emptied box goes back to the agent's list

@@ -42,16 +42,6 @@ function jsonChoices(rows: unknown, idKey: string, labelKey: string): AgentModel
   });
 }
 
-function geminiModels(output: string): AgentModelChoice[] {
-  const parsed = json(output);
-  if (parsed !== null) return jsonChoices(parsed, "modelId", "displayName");
-  // Older CLIs can print the text list even when asked for JSON.
-  return modelRows(output, /^Available Gemini Models:$/).flatMap((line) => {
-    const [, id, label] = line.match(/^([a-z0-9][\w./:+-]*) \((\S(?:.*\S)?)\)[ \t]*$/i) ?? [];
-    return id === undefined || label === undefined ? [] : [{ id, label }];
-  });
-}
-
 function devinModels(output: string): AgentModelChoice[] {
   const families = record(json(output))?.["families"];
   return Array.isArray(families)
@@ -67,7 +57,6 @@ interface CliModelList {
 const cliModelLists = new Map<string, CliModelList>([
   ["grok", { args: ["grok", "models"], parse: grokModels }],
   ["cmd", { args: ["cmd", "--list-models"], parse: commandCodeModels }],
-  ["gemini", { args: ["gemini", "--list-models", "--output-format", "json"], parse: geminiModels }],
   ["devin", { args: ["devin", "models", "list", "--format", "json"], parse: devinModels }],
   ["omp", { args: ["omp", "models", "--json", "--no-extensions"], parse: (output) => jsonChoices(record(json(output))?.["models"], "selector", "name") }],
   ["letta", { args: ["letta", "model", "list"], parse: (output) => jsonChoices(json(output), "handle", "label") }],
