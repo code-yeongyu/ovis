@@ -10,7 +10,7 @@ import { fail, fromRefusal, type Failure } from "./fap-errors.ts";
  */
 type Json = Record<string, unknown>;
 /** The caller's own child at a session, as a thread view names it. */
-export interface FaceChild { readonly name: string; readonly created: number; readonly harness: string; readonly ref: SessionRef }
+export interface FaceChild { readonly name: string; readonly created: number; readonly harness: string; readonly ref: SessionRef; readonly preset?: string; readonly model?: string }
 export interface FacePort {
   /** one of Ovis's own fap/1 calls, answered in fap/1 */
   exec(verb: string, args: Json): Promise<Json>;
@@ -24,6 +24,8 @@ export interface FacePort {
   files(session: string, turn: string): { result_path: string; events_path: string } | null;
   /** the hub's events epoch, which `from_seq` and `replay` count in */
   epoch(): string;
+  /** the wire a new child of this harness would open on here (`wire` names one), or null */
+  wire?(harness: string, wire: unknown): string | null;
   /** opens the events stream of fap/1 (`session`, `after`) */
   stream?(args: Json): object;
 }
@@ -45,7 +47,7 @@ function threadView(session: string, ref: Partial<SessionRef> | null, state: Ses
   return {
     thread: session, name: child?.name ?? session, harness,
     status: !state ? "idle" : state.state === "gone" ? "archived" : WORKING.has(state.state) ? "running" : "idle",
-    model: "default", permission_preset: (ref?.mode ?? child?.ref.mode) === "write" ? "full-access" : "read-only",
+    model: child?.model || "default", permission_preset: child?.preset ?? ((ref?.mode ?? child?.ref.mode) === "write" ? "full-access" : "read-only"),
     turns: state?.turn ?? 0, queued: 0,
     ...(child && { created_at: iso(child.created) }),
     ...(last && { last_turn: last }),
@@ -104,6 +106,9 @@ export function faceCalls(verbs: readonly string[]): FapCallName[] {
 }
 
 const MAX_MESSAGE_BYTES = 32_768;
+/** what a FAP agent is handed in its environment, as the spec lists them */
+const PRESETS = ["full-access", "auto", "accept-edits", "read-only"];
+const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 /** the longest wait one of Ovis's calls takes (HARNESS_LIMITS.wait_seconds): a longer wait_ms is read again by the caller */
 const WAIT_S = 45;
 
@@ -118,8 +123,10 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
       if (refused(r)) return fromRefusal(r);
       const rows = (Array.isArray(r.harnesses) ? r.harnesses : []).filter(isRecord).map(h => {
         const caps = isRecord(h.capabilities) ? h.capabilities : {};
-        return { id: h.kind, label: h.kind, origin: "builtin", available: h.installed === true && h.tier !== null && h.tier !== undefined, binary: null, version: h.version ?? null, route: "local",
-          capabilities: { steer: false, resume: caps.resume === true, fork: false, usage: "none", presets: ["read-only"], reasoning: [], models: "listed", placement: "local",
+        const fap = isRecord(h.fap) ? h.fap : null;
+        return { id: h.kind, label: fap?.label ?? h.kind, origin: fap ? "external" : "builtin", ...(typeof fap?.default_model === "string" && { default_model: fap.default_model }), available: h.installed === true && h.tier !== null && h.tier !== undefined, binary: null, version: h.version ?? null, route: "local",
+          capabilities: { steer: fap?.steer === true, resume: caps.resume === true, fork: false, usage: fap?.usage ?? "none", presets: fap ? PRESETS : ["read-only"], reasoning: fap ? LEVELS : [],
+            models: fap ? "free" : "listed", placement: "local",
             live_reconfigure: caps.model_switch === "session" },
           ovis: { tier: h.tier ?? null, signed_in: h.signed_in ?? null, capabilities: caps } };
       });
@@ -133,7 +140,9 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
     }
     case "thread_create": {
       const preset = params.permission_preset;
-      if (preset === "auto" || preset === "accept-edits") {
+      // an agent that speaks FAP itself takes model, reasoning and preset at launch, in its environment
+      const native = port.wire?.(String(params.harness), params.wire) === "fap";
+      if (!native && (preset === "auto" || preset === "accept-edits")) {
         return fail("unsupported", `Ovis offers no ${String(preset)} preset.`, "Leave permission_preset out (read-only: the harness's ordinary mode, which asks a person), or ask full-access as a lead agent.");
       }
       if (typeof params.name === "string" && port.named(params.name)) return fail("name_conflict", "One of your threads has that name.", "Pick another name, or address that thread.");
@@ -143,7 +152,8 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
         ...(params.cwd !== undefined && { cwd: params.cwd }), ...(params.prompt !== undefined && { task: params.prompt }),
         ...(params.idempotency_key !== undefined && { key: params.idempotency_key }), ...(on && { on }),
         ...(params.wire !== undefined && { wire: params.wire }), ...(params.place !== undefined && { place: params.place }), ...(params.env !== undefined && { env: params.env }),
-        ...(preset === "full-access" && { mode: "write" }),
+        ...native ? { ...(params.model !== undefined && { model: params.model }), ...(params.reasoning !== undefined && { reasoning: params.reasoning }), ...(preset !== undefined && { permission_preset: preset }) }
+          : preset === "full-access" && { mode: "write" },
       });
       if (refused(r)) return fromRefusal(r);
       const ref = isRecord(r.session) ? r.session as unknown as SessionRef : null;
@@ -153,7 +163,7 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
       if (sendError) warnings.push(`The thread started, but its prompt was not sent: ${String(sendError.message)}`);
       if (typeof params.name === "string") { const named = port.rename(opened, params.name); if (named) warnings.push(`The thread started, but its name was not set: ${named.error.message}`); }
       for (const [field, value] of [["model", params.model], ["effort", params.reasoning]] as const) {
-        if (typeof value !== "string") continue;
+        if (native || typeof value !== "string") continue;
         const set = await port.exec("model", { session: opened, [field]: value });
         if (refused(set)) warnings.push(`The thread started, but its ${field === "effort" ? "reasoning level" : "model"} was not set: ${String(isRecord(set.error) ? set.error.message : "refused")}`);
       }

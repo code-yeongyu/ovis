@@ -30,9 +30,17 @@ export class HarnessView {
       case "harnesses": {
         if (!this.options.detector) return refuse("unavailable", "No harness catalog.");
         const { agents } = await agentCatalogFor(catalogPlatform(process.platform), this.options.detector);
+        // agents attached by a spec file speak FAP themselves (drivers/fap.ts); a file that failed to load is listed with its reason
+        const attached = this.native.attached();
         return answer("harnesses", { harnesses: agents.map(agent => ({ kind: agent.id, installed: agent.state.installed, version: agent.state.version,
           signed_in: this.signInNeeded.has(agent.id) ? false : null, capabilities: harnessCapabilities(agent.id, this.options.hasHook?.(agent.id) ?? false, agent.state.version ?? null),
-          tier: agent.state.installed === true ? harnessTier(agent.id, agent.state.version ?? null) : null })) });
+          tier: agent.state.installed === true ? harnessTier(agent.id, agent.state.version ?? null) : null })).concat(attached.specs.map(spec => {
+            const installed = !!Bun.which(spec.command[0], { PATH: process.env["PATH"] });
+            return { kind: spec.id, installed, version: null, signed_in: null, tier: installed ? "A" : null,
+              capabilities: { level: "structured", drive: ["fap"], acp_protocol: null, transcript: "none", approvals: [], turn_end: "strong", turn_end_from: ["fap"], model_switch: "launch",
+                resume: spec.resume === true, images: false, slash_commands: false, subagents: false, tool_delivery: [], browser_tool: false, memory_tool: false },
+              fap: { label: spec.label, steer: spec.steer === true, usage: spec.usage ?? "none", ...(spec.default_model && { default_model: spec.default_model }) } };
+          })), rejected: attached.rejected });
       }
       case "ls": {
         const { panes } = await sessionSnapshot();

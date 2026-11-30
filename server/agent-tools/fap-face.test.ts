@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FAP_CONTRACT, FAP_FACE, type HarnessToolSetting } from "../../shared/harness-tool.ts";
@@ -10,7 +11,7 @@ import { lineCall } from "../line-call.ts";
 import { LineStream } from "./connections.ts";
 import type { FapCore } from "./drivers/core.ts";
 import type { ModelControl } from "./drivers/driver.ts";
-import { faceEvents, type FacePort } from "./fap-face.ts";
+import { faceCall, faceEvents, type FacePort } from "./fap-face.ts";
 import { AgentToolHub } from "./hub.ts";
 
 /** The FAP calls as the Sisyphus Labs spec names them, answered by Ovis's own (docs/fap.md). */
@@ -153,4 +154,68 @@ describe("events until idle", () => {
     expect(await faceEvents({ thread: "t5", from_seq: 7 }, p)).toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "rate_limited" } } });
     expect(asked).toEqual({ session: "t5", after: { epoch: "e1", seq: 7 } });
   });
+});
+
+describe("an agent that speaks FAP itself", () => {
+  let native: AgentToolHub, nativeToken: string, home: string;
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), "fap-face-native-"));
+    const folder = join(home, "drivers"); mkdirSync(folder);
+    writeFileSync(join(folder, "wire-test.json"), JSON.stringify({ fap: 1, id: "wire-test", label: "Wire fixture", wire: "fap", steer: true, resume: true,
+      command: [process.execPath, join(import.meta.dir, "fap-agent.fake.ts")] }));
+    native = new AgentToolHub({ dir: home, specsDir: folder, acp: new AcpChildren(join(home, "acp")), setting: () => ({ level: "start", depth: 1, harnesses: [] }) });
+    const key = native.runs.reserve();
+    key.bind({ self: "parent1", harness: "fixture", started_by: null, depth: 0, root: key.id });
+    nativeToken = readFileSync(key.tokenFile, "utf8");
+    native.listen();
+  });
+  afterEach(() => { native.close(); rmSync(home, { recursive: true, force: true }); });
+  const call = (verb: string, args: object) => lineCall(native.address, { contract: FAP_FACE, id: 1, token: nativeToken, verb, args }, 5000) as Promise<Record<string, any>>;
+  /** every line of one events stream, until the hub ends it */
+  const stream = (args: object) => new Promise<Record<string, any>[]>((done, failed) => {
+    const lines: Record<string, any>[] = [];
+    let buffer = "";
+    const s = createConnection(native.address);
+    s.setEncoding("utf8");
+    s.on("connect", () => s.write(`${JSON.stringify({ contract: FAP_FACE, id: 1, token: nativeToken, verb: "events", args })}\n`));
+    s.on("data", (chunk: string) => { buffer += chunk; const parts = buffer.split("\n"); buffer = parts.pop()!; lines.push(...parts.map(line => JSON.parse(line))); });
+    s.on("close", () => done(lines));
+    s.on("error", failed);
+  });
+  it("hands model, reasoning and preset over at launch, wakes the caller at the turn's end, and keeps its result", async () => {
+    const made = await call("thread_create", { harness: "wire-test", cwd: home, prompt: "first", permission_preset: "auto", model: "model-x", reasoning: "low" });
+    expect(made).toMatchObject({ kind: "ok", thread: { harness: "wire-test", permission_preset: "auto", model: "model-x" }, prompt: { delivery: "new_turn" } });
+    const thread = made.thread.thread as string, turn = made.prompt.turn_id as string;
+    const lines = await stream({ thread, until_idle: true, from_turn: turn });
+    expect(lines.at(-2)).toMatchObject({ kind: "turn_ended", thread, turn_id: turn, status: "success" });
+    expect(lines.at(-1)).toEqual({ kind: "idle", thread });
+    const read = await call("thread_read", { thread });
+    expect(read).toMatchObject({ kind: "ok", turn: { turn_id: turn, status: "success", cost_usd: 0.004, ovis: { end_from: "fap", turn_end: "strong", fidelity: "exact" } } });
+    expect(JSON.parse(read.turn.response)).toMatchObject({ task: "first", model: "model-x", preset: "auto", reasoning: "low" });
+    expect(JSON.parse(readFileSync(made.prompt.result_path, "utf8"))).toMatchObject({ turn_id: turn, status: "success" });
+    expect(await call("thread_close", { thread })).toMatchObject({ kind: "ok", closed: true });
+  });
+  it("steers a running turn when the agent said it can, and is refused a second turn meanwhile", async () => {
+    const made = await call("thread_create", { harness: "wire-test", cwd: home, prompt: "hold" });
+    const thread = made.thread.thread as string, turn = made.prompt.turn_id as string;
+    expect(await call("thread_send", { thread, message: "regular" })).toMatchObject({ kind: "error", error: { code: "unsupported", details: { ovis_code: "busy" } } });
+    expect(await call("thread_send", { thread, message: "adjust", delivery: "steer" })).toMatchObject({ kind: "ok", turn_id: turn, delivery: "steer" });
+    expect(await call("thread_interrupt", { thread, turn_id: turn })).toMatchObject({ kind: "ok", interrupted: true, ovis: { outcome: "stopped" } });
+    expect(await call("thread_close", { thread })).toMatchObject({ kind: "ok" });
+  });
+});
+
+it("lists an attached agent with what its spec says, and the spec files that failed to load", async () => {
+  const port: FacePort = {
+    exec: async () => ({ contract: "fap/1", kind: "harnesses", rejected: [{ file: "/d/bad.json", reason: "fap: Ovis speaks version 1" }], harnesses: [
+      { kind: "claude", installed: true, version: "2.1.330", signed_in: null, tier: "B", capabilities: { resume: false, model_switch: "none" } },
+      { kind: "wire-test", installed: true, version: null, signed_in: null, tier: "A", capabilities: { resume: true, model_switch: "launch" }, fap: { label: "Wire fixture", steer: true, usage: "tokens" } },
+    ] }),
+    resolve: thread => thread, child: () => null, named: () => null, rename: () => null, files: () => null, epoch: () => "e1",
+  };
+  const listed = await faceCall("harnesses", {}, port);
+  expect(listed).toMatchObject({ kind: "ok", device: "local", rejected: [{ file: "/d/bad.json" }], harnesses: [
+    { id: "claude", origin: "builtin", available: true, capabilities: { steer: false, presets: ["read-only"] } },
+    { id: "wire-test", label: "Wire fixture", origin: "external", available: true, capabilities: { steer: true, resume: true, usage: "tokens", presets: ["full-access", "auto", "accept-edits", "read-only"] } },
+  ] });
 });
