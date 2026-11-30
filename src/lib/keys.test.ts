@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { evaluateKeyboardEvent } from "./terminalInput/keyboard.ts";
-import { altOtherKeySequence, altSequence, clipboardKey, physicalKey, controlCode, ctrlEnterSequence, mirroredCtrlEnterKey, isPrintable, keySequence, modifyOtherKeysLevel, sanitizeKeyBarExtras, navigationSequence, terminalChord, keyFromData, NO_MODIFIER_LATCH, releaseLatched, stepModifier } from "./keys.ts";
+import { altOtherKeySequence, altSequence, clipboardKey, dubeolsikKey, physicalKey, controlCode, ctrlEnterSequence, mirroredCtrlEnterKey, isPrintable, keySequence, modifyOtherKeysLevel, sanitizeKeyBarExtras, navigationSequence, terminalChord, keyFromData, NO_MODIFIER_LATCH, releaseLatched, stepModifier } from "./keys.ts";
 
 describe("clipboardKey", () => {
   it("recognizes native Ctrl+C/V on Korean and Russian layouts without replacing Latin layout letters", () => {
@@ -25,6 +25,21 @@ describe("physicalKey", () => {
     expect(physicalKey("!", "Digit1")).toBe("!");
     expect(physicalKey("ArrowLeft", "ArrowLeft")).toBe("ArrowLeft");
     expect(physicalKey("한", "KeyG")).toBe("g");
+  });
+});
+
+describe("dubeolsikKey", () => {
+  it("names the key a phone's two-set Korean keyboard puts a jamo on, Shift's jamo included, and nothing else", () => {
+    expect(dubeolsikKey("ㅊ")).toBe("c");
+    expect(dubeolsikKey("ㅁ")).toBe("a");
+    expect(dubeolsikKey("ㅡ")).toBe("m");
+    expect(dubeolsikKey("ㅂ")).toBe("q");
+    expect(dubeolsikKey("ㅉ")).toBe("w");
+    expect(dubeolsikKey("ㅖ")).toBe("p");
+    expect(dubeolsikKey("차")).toBeNull();
+    expect(dubeolsikKey("ㄳ")).toBeNull();
+    expect(dubeolsikKey("c")).toBeNull();
+    expect(dubeolsikKey("ㅊㅏ")).toBeNull();
   });
 });
 

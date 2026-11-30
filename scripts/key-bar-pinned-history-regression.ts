@@ -203,4 +203,47 @@ await withDemoBrowser({ tempPrefix: "herdr-key-bar-pinned-history-", afterTransp
   } finally {
     await custom.close();
   }
+
+  // 4. A phone's Korean keyboard composes the key pressed under the bar's Ctrl: ㅊ (on C) is Ctrl+C at
+  // once, the jamo itself never typed, and the next jamo is typed as itself
+  const korean = await newContext(phone);
+  try {
+    const page = await openPane(korean, baseUrl, KEY_BAR_LEAN_ITEMS);
+    const cdp = await korean.newCDPSession(page);
+    await page.locator(".xterm-helper-textarea").focus();
+    const ctrl = page.locator('.key-bar .key[data-key="Control"]');
+    await ctrl.tap();
+    await page.waitForFunction(() => document.querySelector('.key-bar .key[data-key="Control"]')?.getAttribute("data-latch") === "once", undefined, { timeout: 5_000 });
+    const before = (await framesOf(page)).length;
+    await cdp.send("Input.imeSetComposition", { text: "ㅊ", selectionStart: 1, selectionEnd: 1 });
+    await page.waitForFunction((count) => (window as unknown as { keyBarFrames: Frame[] }).keyBarFrames.length > count, before, { timeout: 5_000 });
+    assert.equal(await ctrl.getAttribute("data-latch"), null, "the chord takes the Ctrl it was pressed under");
+    await cdp.send("Input.insertText", { text: "ㅏ" });
+    await page.waitForFunction((count) => (window as unknown as { keyBarFrames: Frame[] }).keyBarFrames.length > count + 1, before, { timeout: 5_000 });
+    const sent = (await framesOf(page)).slice(before);
+    assert.deepEqual(sent.map((frame) => frame.keys?.join() ?? frame.text), ["ctrl+c", "ㅏ"], `ㅊ under Ctrl is Ctrl+C, and the next jamo is typed: ${JSON.stringify(sent)}`);
+    console.log("PASS a Korean phone keyboard's ㅊ under the bar's Ctrl sends Ctrl+C at once");
+    noPageErrors(page);
+  } finally {
+    await korean.close();
+  }
+
+  // 5. A short screen (a cover screen with its keyboard up) shrinks the arrow pad into the room above
+  // the bar: never over the bar and the key that closes it
+  const short = await newContext({ ...phone, viewport: { width: 360, height: 220 } });
+  try {
+    const page = await openPane(short, baseUrl, KEY_BAR_LEAN_ITEMS);
+    await page.locator('.key-bar .key[data-key="panel:arrows"]').tap();
+    const pad = page.locator(".key-panel-arrows");
+    await page.waitForFunction(() => document.querySelector<HTMLElement>(".key-panel-arrows")?.style.visibility !== "hidden", undefined, { timeout: 5_000 });
+    await settled(page);
+    const padBox = await pad.boundingBox();
+    const barBox = await page.locator(".key-bar").boundingBox();
+    assert.ok(padBox && barBox && padBox.y >= 0 && padBox.y + padBox.height <= barBox.y, `the pad fits above the bar (${JSON.stringify(padBox)}, bar ${JSON.stringify(barBox)})`);
+    if (evidence) await page.screenshot({ path: `${evidence}/key-bar-arrow-pad-short-360.png` });
+    console.log("PASS the arrow pad fits above the bar on a short screen");
+    noPageErrors(page);
+  } finally {
+    await short.close();
+  }
 });

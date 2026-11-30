@@ -2,7 +2,7 @@ import { useContext, useLayoutEffect, useRef, type Dispatch, type RefObject, typ
 import { HerdrSocket, markTyped } from "./ws.ts";
 import { sendInOrder } from "./sendInOrder.ts";
 import { MachineSession, type MachineSessionRegistry } from "./machineSession.ts";
-import { clipboardKey, hasModifiers, physicalKey, terminalChord, navigationSequence, keyFromData, altOtherKeySequence, ctrlEnterSequence, mirroredCtrlEnterKey, modifyOtherKeysLevel, NO_STICKY_MODIFIERS, type StickyModifiers } from "./keys.ts";
+import { clipboardKey, dubeolsikKey, hasModifiers, physicalKey, terminalChord, navigationSequence, keyFromData, altOtherKeySequence, ctrlEnterSequence, mirroredCtrlEnterKey, modifyOtherKeysLevel, NO_STICKY_MODIFIERS, type StickyModifiers } from "./keys.ts";
 import { EMPTY_DRAFT, applyToDraft, draftIsEmpty, holdBefore, type InputDraft } from "./draft.ts";
 import { pendingMessages } from "./pendingMessages.ts";
 import { FrameGate } from "./inputRow.ts";
@@ -313,7 +313,24 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
           compositionCommitPendingRef.current = false;
         }, 0);
       };
+      // A phone's Korean keyboard composes the key pressed under the bar's Ctrl or Alt (ㅊ, where Ctrl+C was
+      // meant) and lets nothing out until the next key: the jamo goes out at once as its key's chord. The
+      // blur and focus end the composition with the keyboard left up, and its commit, that jamo, is dropped.
+      let jamoChord: { jamo: string; chord: string } | null = null;
+      let jamoSent: string | null = null;
+      const compositionUpdate = (event: CompositionEvent): void => {
+        const modifiers = modifiersRef.current;
+        const key = coarseRef.current && (modifiers.ctrl || modifiers.alt) && !term.options.disableStdin ? dubeolsikKey(event.data) : null;
+        const chord = key === null ? null : terminalChord(key, modifiers);
+        if (chord === null) return;
+        jamoChord = { jamo: event.data, chord };
+        try { term.input(event.data); } finally { jamoChord = null; }
+        jamoSent = event.data;
+        keyboardToggleFocusRef.current = true;
+        try { term.blur(); term.focus(); } finally { keyboardToggleFocusRef.current = false; }
+      };
       host.addEventListener("compositionstart", compositionStart);
+      host.addEventListener("compositionupdate", compositionUpdate);
       host.addEventListener("compositionend", compositionEnd);
       // iOS repeats a held ⌫ only while the field has text and wraps (#862). These run after
       // xterm's own capturing listeners on its textarea, so they refill it once xterm emptied it.
@@ -1743,6 +1760,12 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         // and a press or key here makes this half the active one before anything is typed
         if (followRef.current) return;
         if (keyboardToggleFocusRef.current && (data === "\x1b[I" || data === "\x1b[O")) return;
+        // the commit of a jamo that already went out as its chord (compositionUpdate)
+        if (!automatic && jamoChord === null && jamoSent !== null) {
+          const sent = jamoSent;
+          jamoSent = null;
+          if (data === sent) return;
+        }
         const barKey = barKeyRef.current;
         barKeyRef.current = null;
         // the Stop's mark is for its Escape: text xterm flushes ahead of it (a pending commit) is not the Stop's
@@ -1773,7 +1796,8 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         const secret = secretRef.current !== null || promptUnknownFor === current;
         const input = data;
         const key = keyFromData(data);
-        const chord = enterChord ?? (!pasting && !composingRef.current && !compositionCommitPendingRef.current
+        const jamo = jamoChord !== null && input === jamoChord.jamo ? jamoChord.chord : null;
+        const chord = enterChord ?? jamo ?? (!pasting && !composingRef.current && !compositionCommitPendingRef.current
           ? barKey !== null ? barKey.chord
             : physicalChord ?? (hasModifiers(modifiersRef.current) && key !== null ? terminalChord(key, modifiersRef.current) : null)
           : null);
@@ -2773,6 +2797,7 @@ export function useTerminalMount(deps: TerminalMountDeps): void {
         off();
         if (!machineSessions) session.close();
         host.removeEventListener("compositionstart", compositionStart);
+        host.removeEventListener("compositionupdate", compositionUpdate);
         host.removeEventListener("compositionend", compositionEnd);
         if (compositionEndTimer !== null) window.clearTimeout(compositionEndTimer);
         compositionCommitPendingRef.current = false;
