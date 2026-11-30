@@ -955,7 +955,7 @@ function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurns: (liv
       // `node …/claude-code/cli.js`, `codex-x86_64-…`, `claude.exe`). Not any program: a shell's
       // command-not-found handler runs in front too, and then the shell is back
       const deadline = Date.now() + AGENT_START_MS;
-      const namesKind = (part: string) => part === command || part.startsWith(`${command}-`) || part.startsWith(`${command}.`);
+      const runName = basename(run);
       let left = false;
       for (;;) {
         // a table that could not be read answers neither way
@@ -966,12 +966,14 @@ function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurns: (liv
           const front = record.foreground;
           const started = kind === "cmd"
             ? !!front && isCmdProcess(front.argv?.length ? front.argv : [front.name])
-            : installedHermes || programs.flat().some(namesKind);
+            : installedHermes || programs.flat().some((part) => part === command || part.startsWith(`${command}-`) || part.startsWith(`${command}.`));
           if (started) return { type: "agent_started", pane_id: paneId };
-          // a shell still reading its rc files puts programs of its own in front (conda, brew) before it
-          // reads the typed line (#5061): only one the line ran, or a command-not-found handler named for it, ends the start
-          left ||= platform === "win32" || [front?.name ?? "", ...(front?.argv ?? [])]
-            .some((word) => word === run || word.toLowerCase().split(/[\\/]/).some(namesKind));
+          // a shell still reading its rc files puts programs of its own in front (conda, brew, a prompt's git) before
+          // it reads the typed line (#5061): only one the line ran, or a command-not-found handler named for it
+          // (`… -- amp`, `command not found: amp`), ends the start. A word naming the kind whole (`claude`,
+          // `claude.exe`), not one only starting with it (`claude-tools`)
+          left ||= platform === "win32" || [front?.name ?? "", ...(front?.argv ?? [])].some((word) => word === run
+            || word.split(/[\\/\s:]/).some((part) => part === runName || part.toLowerCase() === command || part.toLowerCase().startsWith(`${command}.`)));
         } else if (programs && left) throw new AdapterError("agent_start_failed", `${kind} did not start in pane ${paneId}`);
         if (Date.now() > deadline) throw new AdapterError("agent_start_failed", `${kind} did not come up in pane ${paneId}`);
         await Bun.sleep(100);
