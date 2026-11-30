@@ -67,7 +67,7 @@ export function AgentCallsRows({ agents, watching }: { agents: readonly AgentCat
         condition={failed ? <span className="settings-condition" role="alert">{t("Not saved: this PC did not answer. Try again.")}</span> : undefined}>
         <Toggle label={label} checked={on} disabled={watching} onChange={turn} />
       </SettingsRow>
-      {on && callable.length > 0 && <SettingsRow icon={Users} label={t("Agents they may call")}
+      {on && callable.length > 0 && <SettingsRow icon={Users} label={t("Agents they may call")} wide
         condition={unasked === "" ? undefined : <span className="settings-condition">{t("{agents} runs code and commands without asking.", { agents: unasked })}</span>}>
         <ChipToggles label={t("Agents they may call")} disabled={watching} chips={callable.map((agent) => ({ label: agent.name, on: setting.harnesses.includes(agent.id), onChange: (chosen) => choose(agent.id, chosen) }))} />
       </SettingsRow>}
