@@ -78,7 +78,7 @@ export function LaunchDefaultRow({ agent, name, mark, model, effort, efforts, on
     <SettingsRow mark={mark} label={name} htmlFor={modelId} wide resetAlso={{ changed: model !== "" || effort !== "" || draft !== "", restore: () => { setDraft(""); onReset(); } }}
       condition={invalid ? <span id={`${modelId}-error`} className="settings-condition" role="alert">{t("One model name, without spaces.")}</span> : undefined}>
       <span className="models-controls">
-        <input id={modelId} className="input models-input" value={draft} placeholder={t("Agent default")} aria-label={`${name} · ${t("Model")}`}
+        <input id={modelId} className="input models-input" value={draft} placeholder={`${t("Model")}: ${t("Default")}`} aria-label={`${name} · ${t("Model")}`}
           list={suggestions.length > 0 ? `${modelId}-list` : undefined} aria-invalid={invalid || undefined} aria-describedby={invalid ? `${modelId}-error` : undefined}
           spellCheck={false} autoCapitalize="off" autoCorrect="off" autoComplete="off"
           onChange={(event) => {
@@ -87,11 +87,11 @@ export function LaunchDefaultRow({ agent, name, mark, model, effort, efforts, on
             if (launchChoiceFault(agent, { model: next }) === null && next.trim() !== model) onModel(next.trim());
           }} />
         {suggestions.length > 0 && <datalist id={`${modelId}-list`}>{suggestions.map((alias) => <option key={alias} value={alias} />)}</datalist>}
-        {/* an agent whose launch takes no effort level gets no effort choice */}
-        {efforts.length > 0 && <SettingsSelect aria-label={`${name} · ${t("Effort")}`} value={effort} onChange={(event) => onEffort(event.target.value)}>
-          <option value="">{t("Effort")}: {t("Agent default")}</option>
+        {/* an agent whose launch takes no effort level gets no effort choice: its cell stays, so the model boxes line up */}
+        {efforts.length > 0 ? <SettingsSelect aria-label={`${name} · ${t("Effort")}`} value={effort} onChange={(event) => onEffort(event.target.value)}>
+          <option value="">{t("Effort")}: {t("Default")}</option>
           {efforts.map((level) => <option key={level} value={level}>{t("Effort")}: {level}</option>)}
-        </SettingsSelect>}
+        </SettingsSelect> : <span aria-hidden="true" />}
       </span>
     </SettingsRow>
   );
