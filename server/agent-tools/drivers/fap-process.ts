@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { delimiter, isAbsolute } from "node:path";
 import { FapConversation, fapEnvironment, type FapContext } from "./fap-conversation.ts";
 import type { NativeSpec } from "../fap-specs.ts";
@@ -15,11 +16,16 @@ function environment(spec: NativeSpec, ctx: FapContext, tools: Record<string, st
   for (const name of Object.keys(env)) if (name.toUpperCase().startsWith("FAP_")) delete env[name];
   return Object.assign(env, tools, fapEnvironment(ctx));
 }
+/** The agent's program as a launch finds it: an absolute path, or a name on the absolute entries of PATH. */
+export function findProgram(binary: string, path = process.env["PATH"] ?? ""): string | null {
+  // A caller chooses cwd, not which interpreter a trusted spec will run.
+  if (isAbsolute(binary)) return existsSync(binary) ? binary : null;
+  return Bun.which(binary, { PATH: path.split(delimiter).filter(isAbsolute).join(delimiter) });
+}
 export function spawnFap(spec: NativeSpec, ctx: FapContext, cwd: string, tools: Record<string, string>) {
   const [binary, ...args] = spec.command;
   const env = environment(spec, ctx, tools);
-  // A caller chooses cwd, not which interpreter a trusted spec will run.
-  const program = isAbsolute(binary) ? binary : Bun.which(binary, { PATH: (env.PATH ?? "").split(delimiter).filter(isAbsolute).join(delimiter) });
+  const program = findProgram(binary, env.PATH ?? "");
   if (!program) throw new Error(`Cannot find the agent executable: ${binary}`);
   const proc = spawn(program, args, { cwd, env, stdio: "pipe", windowsHide: true });
   const core = new FapConversation(line => { proc.stdin.write(line); });

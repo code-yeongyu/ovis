@@ -34,9 +34,11 @@ export class NativeFapDriver implements SessionDriver {
   private readonly active = new Map<string, Active>();
   private readonly stopping = new Map<string, Promise<void>>();
   private disposed = false;
-  constructor(private readonly options: Options) {
+  constructor(private readonly options: Options) {}
+  /** Ends the turns a previous server left open, once the hub listens for their ends (hub.ts). */
+  recover(): void {
     // No process from a previous server is ours to signal, and an uncertain prompt must never be replayed.
-    for (const row of options.ledger.children.values()) {
+    for (const row of this.options.ledger.children.values()) {
       const turn = row.turns.at(-1);
       if (row.native && turn && turn.end === null) this.finish(row, turn, { from: "process", status: "error", response: "", failures: 0, error: "Ovis restarted before the turn ended." });
     }
@@ -51,7 +53,7 @@ export class NativeFapDriver implements SessionDriver {
     if (!spec || changed) { key.cancel(); return changed ?? refuse("unsupported", "No native FAP spec for this harness."); }
     const id = randomUUID();
     const native: NativeThread = { thread: id, cwd, model: typeof args.model === "string" ? args.model : spec.default_model ?? "default",
-      preset: typeof args.permission_preset === "string" ? args.permission_preset : "full-access", reasoning: typeof args.reasoning === "string" ? args.reasoning : "", specHash: signature(spec) };
+      preset: typeof args.permission_preset === "string" ? args.permission_preset : "read-only", reasoning: typeof args.reasoning === "string" ? args.reasoning : "", specHash: signature(spec) };
     const row: ToolChild = { id, terminal: `fap-${id}`, native, harness: kind, parent: run.self, run: key.id, starter: run.id, created: this.options.now(),
       held: false, drive: "fap", turns: [], ...(lead && { lead }), principal: run.harness === PANE_RUN ? "pane" : run.harness === PEER_RUN ? "pc" : "agent" };
     if (typeof args.key === "string") this.options.runs.rememberStart(run.id, args.key, row.run);
@@ -100,6 +102,7 @@ export class NativeFapDriver implements SessionDriver {
       const record = this.options.ledger.audit(row, "send", last.n);
       return answer("accepted", { session: row.terminal, accepted: true, turn_id: `${row.id}.${last.n}`, key, duplicate: false, delivery: "steer", receipt: receiptOf(record, "send", key, false, "confirmed") });
     }
+    if (args.delivery === "steer") return refuse("unsupported", "No turn is running to steer: send it as a new message.");
     const n = (last?.n ?? 0) + 1, turn_id = `${row.id}.${n}`;
     const turn: ToolChild["turns"][number] = { n, task, seq: null, end: null, key };
     row.turns.push(turn); this.options.ledger.save();

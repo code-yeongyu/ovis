@@ -96,6 +96,21 @@ describe("the calls", () => {
     expect(await face("thread_close", { thread: "ponger" })).toMatchObject({ kind: "ok", thread, closed: true, reason: "closed" });
     expect(existsSync(join(dir, "fap", thread))).toBe(false);
   });
+  it("names only a thread the run may still drive, never with a session's address, and finds it again under the same key", async () => {
+    const made = await face("thread_create", { harness: "omo", wire: "terminal", cwd: dir, name: "pinger", idempotency_key: "k2" });
+    expect(made).toMatchObject({ kind: "ok", thread: { name: "pinger" } });
+    expect(await face("thread_create", { harness: "omo", wire: "terminal", cwd: dir, name: "pinger", idempotency_key: "k2" })).toMatchObject({ kind: "ok", thread: { thread: made.thread.thread, name: "pinger" } });
+    expect(await face("thread_rename", { thread: "t5", name: "t6" })).toMatchObject({ kind: "error", error: { code: "name_conflict" } });
+    setting = { ...setting, level: "view" };
+    hub.settingsChanged();
+    expect(await face("thread_rename", { thread: "t5", name: "quiet" })).toMatchObject({ kind: "error", error: { code: "scope_denied" } });
+  });
+  it("sets an asked model before the first prompt goes, and says when the agent offered none", async () => {
+    const made = await face("thread_create", { harness: "omo", wire: "terminal", cwd: dir, prompt: "after the model", model: "made-up" });
+    expect(made).toMatchObject({ kind: "ok", prompt: { delivery: "new_turn" } });
+    expect(made.warning).toContain("its model was not set");
+    expect(sent).toEqual(["after the model"]);
+  });
   it("switches a child's model and reasoning level to ones its agent offers, and says which it does not", async () => {
     expect(await face("thread_set_model", { thread: "t5", model: "claude-haiku-4-5", provider: "anthropic" })).toMatchObject({ kind: "ok", thread: "t5", model: "anthropic/claude-haiku-4-5" });
     expect(await face("thread_set_model", { thread: "t5", model: "made-up" })).toMatchObject({ kind: "error", error: { code: "model_not_found" } });
@@ -147,6 +162,18 @@ describe("events until idle", () => {
       { contract: "fap/1", kind: "event", type: "state", session: "t5", seq: 4, epoch: "e1", at: "x", state: { state: "waiting_human", on: "approval", turn: 1 } }], false));
     expect(lines.at(-1)).toEqual({ kind: "idle", thread: "t5", ovis: { state: { state: "waiting_human", on: "approval", turn: 1 } } });
   });
+  it("wakes the caller when the turn it watches already waits on a person as it subscribes", async () => {
+    const waiting = { ...missed, sessions: [{ session: "t5", state: { state: "waiting_human", on: "approval", turn: 1 }, turn_id: "c5.1" }] };
+    const lines = await collect({ thread: "t5", until_idle: true, from_turn: "c5.1" }, port([waiting], false));
+    expect(lines.at(-1)).toMatchObject({ kind: "idle", ovis: { state: { state: "waiting_human" } } });
+  });
+  it("ends a replay at the thread's rest now, never at an end in its history", async () => {
+    const history = { contract: "fap/1", kind: "event", type: "turn_ended", session: "t5", turn_id: "c5.0", seq: 2, epoch: "e1", at: "x", stop_reason: "end_turn" };
+    const resting = { ...port([history], false), seq: () => 5, exec: async () => ({ contract: "fap/1", kind: "state", state: { state: "idle", turn: 1 } }) };
+    const lines = await collect({ thread: "t5", until_idle: true, replay: true }, resting);
+    expect(lines.map(line => line.kind)).toEqual(["turn_ended", "idle"]);
+    expect(lines.at(-1)).toMatchObject({ ovis: { state: { state: "idle" } } });
+  });
   it("needs a thread to end at its idle, and counts from_seq in the hub's epoch", async () => {
     expect(await faceEvents({ until_idle: true }, port([], false))).toMatchObject({ kind: "error", error: { code: "invalid_arguments" } });
     let asked: unknown;
@@ -163,7 +190,7 @@ describe("an agent that speaks FAP itself", () => {
     const folder = join(home, "drivers"); mkdirSync(folder);
     writeFileSync(join(folder, "wire-test.json"), JSON.stringify({ fap: 1, id: "wire-test", label: "Wire fixture", wire: "fap", steer: true, resume: true,
       command: [process.execPath, join(import.meta.dir, "fap-agent.fake.ts")] }));
-    native = new AgentToolHub({ dir: home, specsDir: folder, acp: new AcpChildren(join(home, "acp")), setting: () => ({ level: "start", depth: 1, harnesses: [] }) });
+    native = new AgentToolHub({ dir: home, specsDir: folder, acp: new AcpChildren(join(home, "acp")), setting: () => ({ level: "start", depth: 1, harnesses: [], lead: true }) });
     const key = native.runs.reserve();
     key.bind({ self: "parent1", harness: "fixture", started_by: null, depth: 0, root: key.id });
     nativeToken = readFileSync(key.tokenFile, "utf8");
@@ -201,6 +228,8 @@ describe("an agent that speaks FAP itself", () => {
     expect(await call("thread_send", { thread, message: "regular" })).toMatchObject({ kind: "error", error: { code: "unsupported", details: { ovis_code: "busy" } } });
     expect(await call("thread_send", { thread, message: "adjust", delivery: "steer" })).toMatchObject({ kind: "ok", turn_id: turn, delivery: "steer" });
     expect(await call("thread_interrupt", { thread, turn_id: turn })).toMatchObject({ kind: "ok", interrupted: true, ovis: { outcome: "stopped" } });
+    await call("thread_read", { thread, wait_ms: 2000 });
+    expect(await call("thread_send", { thread, message: "nothing runs", delivery: "steer" })).toMatchObject({ kind: "error", error: { code: "unsupported" } });
     expect(await call("thread_close", { thread })).toMatchObject({ kind: "ok" });
   });
 });

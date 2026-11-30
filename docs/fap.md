@@ -55,23 +55,32 @@ Each call rides on Ovis's own calls (`server/agent-tools/fap-face.ts`), so every
   agent's send, interrupt and close; only a person answers a permission card (G8); a start on
   another PC waits for the owner's card or his Always allow (G3); a person's device acts as that
   person, with its own principal in the audit log.
+- **Attached agents**: an agent that speaks FAP itself is attached with a spec file in
+  `~/.config/ovis/drivers/` (only `wire: "fap"`; a `wire: "terminal"` file is listed under `rejected`,
+  since Ovis cannot hold its permission mode). The file alone grants nothing: a lead agent may open it
+  while the person has Lead agents on, and any other agent only once the person lists it in its
+  grant. It starts `read-only`; a wider preset is a lead's to ask, as the write mode is.
 
 ## Where Ovis differs
 
 - **No queue.** Ovis starts no new turn while one runs: a send then answers `unsupported` with
   `ovis_code: busy`. `delivery: steer` works only on an agent that speaks FAP itself and said
-  `steer: true`; `expected_turn_id` is refused.
+  `steer: true`, and only while a turn runs; `expected_turn_id` is refused. A receipt's `delivery` is
+  what the agent confirmed.
 - **Permission presets.** A child runs in its harness's ordinary mode, which asks a person, and reads
   as `read-only`; `full-access` is a lead agent's write mode, and `auto` and `accept-edits` are refused.
 - **Threads** are Ovis's sessions, named by their address (`t12`, or `<pc>/t12` on another PC), or
-  by the name their owner gave them. A prefix names nothing. `alias` is refused.
+  by the name their owner gave them, which is never a session's address. A prefix names nothing.
+  `alias` is refused. `max_bytes` is accepted and not applied: a read pages the transcript its own way.
 - **Waits** last at most 45 seconds per call; `wait.ended: false` says to read again.
 - **Not offered**: `fork_from`, `json_schema`, `skills`, `handover`, `memory`, `writes`, `checks`,
   `models`, `thread_retract`, `thread_receipt`, `install`, the fleet calls and `threadPort`. A
   harness row's `capabilities` holds only what Ovis can say (`steer`, `resume`, `presets`,
   `placement`, `live_reconfigure`); the rest of Ovis's flags are under `ovis.capabilities`.
-- **Files**: `result_path` and `events_path` exist for the caller's own children and are deleted
-  when the child is closed. A device gets its events on its WebSocket (`fap-events`), not from
+- **Files**: `result_path`, `events_path` and `watch_command` come only for the caller's own children
+  on this PC (a child on another PC tells its turns there), and are deleted when the child is closed.
+  The events file stops growing at 1 MiB; the stream still tells every event. A watch wakes the caller
+  once the turn's result file is written. A device gets its events on its WebSocket (`fap-events`), not from
   `events`.
 
 ## Earlier names

@@ -30,12 +30,21 @@ function parse(raw: unknown): NativeSpec | string {
   return { fap, id, label, wire, command, ...(env && { env }), ...(steer !== undefined && { steer }), ...(resume !== undefined && { resume }),
     ...(default_model !== undefined && { default_model }), ...(usage && { usage }) };
 }
-/** Attachment paths belong to the spec's directory, never to the workspace selected by an agent caller. */
-function anchor(spec: NativeSpec, dir: string): NativeSpec {
+const INTERPRETER = /^(?:bun|node|deno|python(?:[23](?:\.\d+)?)?|bash|sh)(?:\.exe)?$/i;
+/** ways an interpreter loads code by a name it looks up from its working folder, which the caller chooses */
+const CODE_BY_NAME = new Set(["-m", "-c", "-e", "-p", "--eval", "--print", "run", "x", "exec", "eval", "task"]);
+const fileLike = (arg: string) => !arg.startsWith("-") && (/[\\/]/.test(arg) || /\.(?:[cm]?[jt]sx?|py|sh)$/.test(arg));
+/**
+ * Attachment paths belong to the spec's directory, never to the workspace selected by an agent caller: an interpreter's
+ * script files are resolved there, and an interpreter that would find its code by name from the working folder is refused.
+ */
+function anchor(spec: NativeSpec, dir: string): NativeSpec | string {
   const [exe, ...args] = spec.command;
-  const script = args[0];
-  if (/^(?:bun|node|deno|python(?:[23](?:\.\d+)?)?|bash|sh)(?:\.exe)?$/i.test(basename(exe)) && script && !script.startsWith("-") &&
-    (/[\\/]/.test(script) || /\.(?:[cm]?[jt]s|py|sh)$/.test(script))) args[0] = resolve(dir, script);
+  if (INTERPRETER.test(basename(exe))) {
+    if (args.some(arg => CODE_BY_NAME.has(arg))) return "command: an interpreter runs a script file of the spec's folder, not a module, inline code or a subcommand";
+    if (!args.some(fileLike)) return "command: an interpreter needs the agent's script file";
+    return { ...spec, command: [exe, ...args.map(arg => fileLike(arg) ? resolve(dir, arg) : arg)] };
+  }
   return { ...spec, command: [/[\\/]/.test(exe) ? resolve(dir, exe) : exe, ...args] };
 }
 export function loadFapSpecs(dir = join(homedir(), ".config", "ovis", "drivers")) {
@@ -52,9 +61,10 @@ export function loadFapSpecs(dir = join(homedir(), ".config", "ovis", "drivers")
     let parsed: NativeSpec | string;
     try { parsed = entry.isFile() ? parse(JSON.parse(readFileSync(file, "utf8"))) : "file: expected a regular driver file"; }
     catch { parsed = "JSON: cannot read a JSON document"; }
+    if (typeof parsed !== "string") parsed = anchor(parsed, dir);
     if (typeof parsed === "string") rejected.push({ file, reason: parsed });
     else if (reserved.has(parsed.id) || specs.some(spec => spec.id === parsed.id)) rejected.push({ file, reason: `id: ${parsed.id} is already in use` });
-    else specs.push(anchor(parsed, dir));
+    else specs.push(parsed);
   }
   return { specs, rejected };
 }

@@ -17,13 +17,17 @@ export interface FacePort {
   /** the session a thread selector names: an address, or the caller's own child by its name or a unique prefix */
   resolve(thread: string): string | Failure;
   child(session: string): FaceChild | null;
-  /** the caller's own child that has this name, if any */
+  /** the session this name already names: a session's address, or one of the caller's own children's names */
   named(name: string): string | null;
   rename(session: string, name: string): Failure | null;
   /** where a child's turn result and its events are written (hub.ts FapFiles); null for a session that is not the caller's */
   files(session: string, turn: string): { result_path: string; events_path: string } | null;
   /** the hub's events epoch, which `from_seq` and `replay` count in */
   epoch(): string;
+  /** the hub's last event number now: an event at or below it is history to a stream opened now */
+  seq?(): number;
+  /** settles once a turn's result file is written (or failed to be) */
+  settled?(session: string, turn: string): Promise<void>;
   /** the wire a new child of this harness would open on here (`wire` names one), or null */
   wire?(harness: string, wire: unknown): string | null;
   /** opens the events stream of fap/1 (`session`, `after`) */
@@ -75,8 +79,10 @@ const quote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
 export const watchCommand = (session: string, turn: string) =>
   `ovis agent call events --params ${quote(JSON.stringify({ thread: session, until_idle: true, from_turn: turn }))}`;
 
+/** a receipt names files and a watch only where this PC sees the turn end: never for a child on another PC, or a device's */
 function receipt(port: FacePort, session: string, turn: string, delivery: string, ovis: Json): Json {
-  return { address: session, thread: session, turn_id: turn, delivery, ...port.files(session, turn), watch_command: watchCommand(session, turn), ovis };
+  const files = port.files(session, turn);
+  return { address: session, thread: session, turn_id: turn, delivery, ...files && { ...files, watch_command: watchCommand(session, turn) }, ovis };
 }
 
 /** A fap/1 answer the hub gave before the face's own code ran (a refusal, `scope`) in the face's envelope; a stream as it is. */
@@ -145,11 +151,14 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
       if (!native && (preset === "auto" || preset === "accept-edits")) {
         return fail("unsupported", `Ovis offers no ${String(preset)} preset.`, "Leave permission_preset out (read-only: the harness's ordinary mode, which asks a person), or ask full-access as a lead agent.");
       }
-      if (typeof params.name === "string" && port.named(params.name)) return fail("name_conflict", "One of your threads has that name.", "Pick another name, or address that thread.");
+      // a retry under the same key finds the thread it made, which already has the name
+      if (typeof params.name === "string" && params.idempotency_key === undefined && port.named(params.name)) return fail("name_conflict", "That name already names a thread or session.", "Pick another name, or address that thread.");
+      // a model or level asked for is set before the first prompt, so that prompt runs on it
+      const settings = !native && (params.model !== undefined || params.reasoning !== undefined);
       const on = typeof params.device === "string" && params.device !== "local" ? params.device : undefined;
       const r = await port.exec("open", {
         harness: params.harness,
-        ...(params.cwd !== undefined && { cwd: params.cwd }), ...(params.prompt !== undefined && { task: params.prompt }),
+        ...(params.cwd !== undefined && { cwd: params.cwd }), ...(params.prompt !== undefined && !settings && { task: params.prompt }),
         ...(params.idempotency_key !== undefined && { key: params.idempotency_key }), ...(on && { on }),
         ...(params.wire !== undefined && { wire: params.wire }), ...(params.place !== undefined && { place: params.place }), ...(params.env !== undefined && { env: params.env }),
         ...native ? { ...(params.model !== undefined && { model: params.model }), ...(params.reasoning !== undefined && { reasoning: params.reasoning }), ...(preset !== undefined && { permission_preset: preset }) }
@@ -167,7 +176,12 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
         const set = await port.exec("model", { session: opened, [field]: value });
         if (refused(set)) warnings.push(`The thread started, but its ${field === "effort" ? "reasoning level" : "model"} was not set: ${String(isRecord(set.error) ? set.error.message : "refused")}`);
       }
-      const sent = isRecord(r.sent) ? r.sent : null;
+      let sent = isRecord(r.sent) ? r.sent : null;
+      if (settings && typeof params.prompt === "string" && opened) {
+        const first = await port.exec("send", { session: opened, task: params.prompt, ...(params.idempotency_key !== undefined && { key: params.idempotency_key }) });
+        if (refused(first)) warnings.push(`The thread started, but its prompt was not sent: ${String(isRecord(first.error) ? first.error.message : "refused")}`);
+        else sent = first;
+      }
       const child = port.child(opened);
       return ok({
         thread: threadView(opened, ref, isRecord(r.state) ? r.state as unknown as SessionState : null, child),
@@ -185,10 +199,10 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
       }
       const message = String(params.message);
       if (Buffer.byteLength(message) > MAX_MESSAGE_BYTES) return fail("message_too_large", `The message is ${Buffer.byteLength(message)} bytes; the limit is ${MAX_MESSAGE_BYTES}.`, "Write the long part to a file and name the file in the message.");
-      const steer = params.delivery === "steer";
-      const r = await port.exec("send", { session, task: message, ...(params.idempotency_key !== undefined && { key: params.idempotency_key }), ...(steer && { delivery: "steer" }) });
+      const r = await port.exec("send", { session, task: message, ...(params.idempotency_key !== undefined && { key: params.idempotency_key }), ...(params.delivery === "steer" && { delivery: "steer" }) });
       if (refused(r)) return fromRefusal(r);
-      return ok(receipt(port, session, String(r.turn_id), steer ? "steer" : "new_turn", { key: r.key ?? null, duplicate: r.duplicate === true, receipt: r.receipt ?? null }));
+      // the delivery is what the agent confirmed, not what was asked
+      return ok(receipt(port, session, String(r.turn_id), r.delivery === "steer" ? "steer" : "new_turn", { key: r.key ?? null, duplicate: r.duplicate === true, receipt: r.receipt ?? null }));
     }
     case "thread_read": {
       const waitS = typeof params.wait_ms === "number" ? Math.min(WAIT_S, Math.ceil(params.wait_ms / 1000)) : undefined;
@@ -202,7 +216,7 @@ export async function faceCall(name: FapCallName, params: Json, port: FacePort):
       if (refused(state)) return fromRefusal(state);
       const now = isRecord(state.state) ? state.state as unknown as SessionState : null;
       // a person's own pane offers no result, and a child waiting on a card shows no text (G8): both read as none
-      const result = await port.exec("read", { session, what: "result" });
+      const result = await port.exec("read", { session, what: "result", ...(params.turn !== undefined && { turn: params.turn }) });
       const transcript = await port.exec("read", { session, what: "transcript", ...(params.cursor !== undefined && { cursor: params.cursor }) });
       const child = port.child(session);
       const ref = child ? null : (await port.exec("ls", {})).sessions;
@@ -293,6 +307,8 @@ export async function faceEvents(params: Json, port: FacePort): Promise<LineStre
   const inner = port.stream?.({ ...(thread !== null && { session: thread }), ...(after && { after }) });
   if (!(inner instanceof LineStream)) return inner && isRecord(inner) ? fromRefusal(inner) : fail("unsupported", "Events reach this caller another way.");
   const turn = typeof params.from_turn === "string" ? params.from_turn : null;
+  // what the stream replays (from_seq, replay) is history: only what comes after it ends the watch
+  const since = after ? port.seq?.() ?? 0 : 0;
   return new LineStream(async (write, signal) => {
     const stop = new AbortController();
     const end = () => stop.abort();
@@ -304,29 +320,36 @@ export async function faceEvents(params: Json, port: FacePort): Promise<LineStre
       write({ kind: "idle", thread, ...(state !== undefined && { ovis: { state } }) });
       end();
     };
-    // a turn that ended before the stream listened is read once the stream listens, so no end falls between the two
-    const ended = async () => {
-      if (!turn || !thread) return;
-      const r = await port.exec("read", { session: thread, what: "result", turn });
-      if (done || r.kind !== "result") return;
-      write(eventLine({ kind: "event", type: "turn_ended", session: thread, turn_id: turn, stop_reason: r.stop_reason, end_from: r.end_from, turn_end: r.turn_end }));
-      idle();
+    // a turn's end reaches the caller once its result file is written
+    const ended = (at: string) => { void (port.settled?.(thread ?? "", at) ?? Promise.resolve()).then(() => idle()); };
+    const waits = (state: Json | null) => state !== null && (state.state === "waiting_human" || state.state === "waiting_parent");
+    // read once the stream listens, so no end falls between the two: the turn that already ended, or the thread at rest
+    const check = async () => {
+      if (!thread) return;
+      const r = await port.exec("read", { session: thread, what: turn ? "result" : "state", ...(turn && { turn }) });
+      if (done) return;
+      const state = isRecord(r.state) ? r.state : null;
+      if (turn && r.kind === "result") {
+        write(eventLine({ kind: "event", type: "turn_ended", session: thread, turn_id: turn, stop_reason: r.stop_reason, end_from: r.end_from, turn_end: r.turn_end }));
+        ended(turn);
+      } else if (state && (waits(state) || !turn && r.kind === "state" && state.state !== "working")) idle(state);
     };
     await (inner as LineStream).run(line => {
       if (done) return;
       write(eventLine(line as Json));
       if (params.until_idle !== true) return;
-      if (!checked) { checked = true; void ended().catch(() => undefined); }
+      if (!checked) { checked = true; void check().catch(() => undefined); }
       const l = line as Json;
-      if (l.kind === "missed" && !turn) {
+      if (l.kind === "missed") {
         const mine = (Array.isArray(l.sessions) ? l.sessions : []).filter(isRecord).find(s => s.session === thread);
         const state = mine && isRecord(mine.state) ? mine.state : null;
-        if (!state || state.state !== "working") idle(state ?? undefined);
+        if (waits(state) || !turn && (!state || state.state !== "working")) idle(state ?? undefined);
       }
-      if (l.kind !== "event" || l.session !== thread) return;
+      if (l.kind !== "event" || l.session !== thread || typeof l.seq === "number" && l.seq <= since) return;
       const state = isRecord(l.state) ? l.state : null;
-      if (l.type === "turn_ended" && (!turn || l.turn_id === turn) || l.type === "session_closed") idle();
-      else if (l.type === "state" && state && (state.state === "waiting_human" || state.state === "waiting_parent" || !turn && state.state !== "working")) idle(state);
+      if (l.type === "turn_ended" && (!turn || l.turn_id === turn)) ended(String(l.turn_id));
+      else if (l.type === "session_closed") idle();
+      else if (l.type === "state" && (waits(state) || !turn && state && state.state !== "working")) idle(state);
     }, stop.signal);
   });
 }

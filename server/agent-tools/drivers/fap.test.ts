@@ -8,12 +8,12 @@ import { AgentToolHub } from "../hub.ts";
 import { loadFapSpecs, type NativeSpec } from "../fap-specs.ts";
 import { isRecord, type HarnessToolSetting } from "../../../shared/harness-tool.ts";
 
-let dir: string, folder: string, token: string, hub: AgentToolHub, level: HarnessToolSetting["level"];
+let dir: string, folder: string, token: string, hub: AgentToolHub, level: HarnessToolSetting["level"], lead: boolean, granted: string[];
 const spec: NativeSpec = { fap: 1, id: "wire-test", label: "Wire fixture", wire: "fap", command: [process.execPath, join(import.meta.dir, "..", "fap-agent.fake.ts")], steer: true, resume: true };
 const put = (name: string, value: object) => writeFileSync(join(folder, name), JSON.stringify(value));
-const startHub = () => new AgentToolHub({ dir, specsDir: folder, acp: new AcpChildren(join(dir, "acp")), setting: () => ({ level, depth: 1, harnesses: [] }) });
+const startHub = () => new AgentToolHub({ dir, specsDir: folder, acp: new AcpChildren(join(dir, "acp")), setting: () => ({ level, depth: 1, harnesses: granted, lead }) });
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "fw-")); folder = join(dir, "drivers"); mkdirSync(folder); put("test.json", spec); level = "start";
+  dir = mkdtempSync(join(tmpdir(), "fw-")); folder = join(dir, "drivers"); mkdirSync(folder); put("test.json", spec); level = "start"; lead = true; granted = [];
   hub = startHub();
   const key = hub.runs.reserve();
   key.bind({ self: "parent1", harness: "fixture", started_by: null, depth: 0, root: key.id });
@@ -85,6 +85,23 @@ it("does not turn an installation into a grant for view, off, a deeper caller, o
   put("test.json", { ...spec, default_model: "replacement" });
   expect(await call("send", { session, task: "new binary must not inherit this thread" })).toMatchObject({ error: { code: "not_granted" } });
   await call("close", { session });
+});
+it("opens an attached agent for a lead agent or one the person granted it to, read-only unless a lead asks wider", async () => {
+  lead = false;
+  expect(await open()).toMatchObject({ error: { code: "not_granted" } });
+  granted = [spec.id];
+  expect(await open({ permission_preset: "full-access" })).toMatchObject({ error: { code: "not_granted" } });
+  const made = await open({ task: "first", wait_s: 2 });
+  expect(JSON.parse(text(made, "result.final_message.text"))).toMatchObject({ preset: "read-only" });
+  await call("close", { session: text(made, "session.address") });
+});
+it("runs an interpreter's script from the spec's folder, never code it would find from the caller's folder", () => {
+  put("run.json", { ...spec, id: "by-run", command: ["bun", "run", "agent.ts"] });
+  put("inline.json", { ...spec, id: "by-module", command: ["python3", "-m", "agent"] });
+  put("later.json", { ...spec, id: "later", command: ["bun", "--smol", "agent.ts"] });
+  const { specs, rejected } = loadFapSpecs(folder);
+  expect(rejected.map(x => x.file.split("/").at(-1)).sort()).toEqual(["inline.json", "run.json"]);
+  expect(specs.find(s => s.id === "later")?.command).toEqual(["bun", "--smol", join(folder, "agent.ts")]);
 });
 it("lists only runnable wire formats and names the bad field of each rejected attachment", () => {
   const fields = { fap: 2, id: "x", label: 42, wire: "terminal", command: "shell", default_model: {}, env: { bad: 1 }, usage: "usd", resume: 1, steer: "yes" };

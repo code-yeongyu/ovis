@@ -12,6 +12,7 @@ import { childTier, harnessCapabilities, harnessTier, terminalTier } from "./har
 import { childState, ChildTurns, untrusted } from "./turns.ts";
 import type { Ledger } from "./ledger.ts";
 import type { NativeFapDriver } from "./drivers/fap.ts";
+import { findProgram } from "./drivers/fap-process.ts";
 
 export interface ViewOptions {
   readonly detector?: AgentDetector;
@@ -35,7 +36,7 @@ export class HarnessView {
         return answer("harnesses", { harnesses: agents.map(agent => ({ kind: agent.id, installed: agent.state.installed, version: agent.state.version,
           signed_in: this.signInNeeded.has(agent.id) ? false : null, capabilities: harnessCapabilities(agent.id, this.options.hasHook?.(agent.id) ?? false, agent.state.version ?? null),
           tier: agent.state.installed === true ? harnessTier(agent.id, agent.state.version ?? null) : null })).concat(attached.specs.map(spec => {
-            const installed = !!Bun.which(spec.command[0], { PATH: process.env["PATH"] });
+            const installed = findProgram(spec.command[0]) !== null;
             return { kind: spec.id, installed, version: null, signed_in: null, tier: installed ? "A" : null,
               capabilities: { level: "structured", drive: ["fap"], acp_protocol: null, transcript: "none", approvals: [], turn_end: "strong", turn_end_from: ["fap"], model_switch: "launch",
                 resume: spec.resume === true, images: false, slash_commands: false, subagents: false, tool_delivery: [], browser_tool: false, memory_tool: false },
