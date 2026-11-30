@@ -26,6 +26,9 @@ import { handleTasksRequest } from "./tasks-routes.ts";
 import { handlePlanRequest } from "./plan-routes.ts";
 import { handleArtifactsRequest } from "./claude-artifacts.ts";
 import { handleBtwRequest } from "./omp-btw.ts";
+import { AGENT_MODELS_PATH } from "../shared/agent-models.ts";
+import { AGENT_MODEL_PROBE_MS } from "./agent-model-probe.ts";
+import { handleAgentModelsRequest } from "./agent-models.ts";
 import { handlePaneModelRequest, paneModelControl } from "./pane-model.ts";
 import { paneTranscript } from "./conversation.ts";
 import { ConversationUnavailable } from "./conversation-shared.ts";
@@ -363,7 +366,8 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
       localProof: false, ownProgram: ctx.ownerSocket === true, originOf: (rowId) => devices.lockOrigin(rowId),
     });
   }
-  const authenticated = access.level === "full" || (bridgePath && bridgeAuthorized);
+  const bridgeModelRead = pathname === AGENT_MODELS_PATH && request.method === "GET";
+  const authenticated = access.level === "full" || ((bridgePath || bridgeModelRead) && bridgeAuthorized);
   // a connection or stream on a grant a lock would refuse ends when a lock is written (T46, S24); a row ends through
   // the store, and this PC's own programs keep working
   const lockSignal = ctx.services.lockSignal;
@@ -1136,6 +1140,11 @@ export async function handleRequest(request: Request, ctx: ServerContext): Promi
   }
   const modelResponse = await handlePaneModelRequest(request, url, pathname, { control: (paneId) => paneModelControl(paneId, acp), readOnly });
   if (modelResponse) return modelResponse;
+
+  if (pathname === AGENT_MODELS_PATH) {
+    ctx.timeout(request, AGENT_MODEL_PROBE_MS / 1_000 + 5);
+    return handleAgentModelsRequest(request, url);
+  }
 
   if (pathname.startsWith("/api/pane/prompt")) {
     try {

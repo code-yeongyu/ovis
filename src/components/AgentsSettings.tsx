@@ -2,6 +2,7 @@ import { Fragment, useContext, useEffect, useRef, useState, type ReactNode } fro
 import { CalendarClock, Check, ChevronDown, ChevronRight, ChevronUp, Compass, Eye, EyeOff, Gauge, Globe, History, KeyRound, Network, Plus, RotateCw, Shield, ShieldCheck, SquareTerminal, Users } from "lucide-react";
 
 import type { AgentCatalogRow } from "../../shared/agent-catalog.ts";
+import type { AgentModelChoice } from "../../shared/agent-models.ts";
 import { BROWSER_TOOL_IDS, BROWSER_TOOLS, browserToolCommand, type BrowserToolAgent, type BrowserToolId } from "../../shared/browser-tools.ts";
 import type { AgentIntegration, CLIProxyStatus, ProviderUsage, UsageProviderId } from "../../shared/protocol.ts";
 import type { UsageLoginRequest } from "../../shared/usage-login.ts";
@@ -63,29 +64,56 @@ export function codexModeName(mode: CodexLaunchMode, t: Translate): string {
   return mode === "readOnly" ? t("Read only") : mode === "auto" ? t("Auto") : mode === "fullAccess" ? t("Full access") : t("Agent default");
 }
 
+/** the model picker's last choice, a name typed in the box instead: a model name holds no space, so none is this */
+const OTHER_MODEL = " other";
+
 /**
  * One agent's launch defaults on one row, as Settings → Models lists them: the model a new agent starts with and its
  * effort. New workspace and New tab fill them in, still changeable there; empty leaves them to the agent.
  */
 export function LaunchDefaultRow({ agent, name, mark, model, effort, efforts, onModel, onEffort, onReset }: { agent: string; name: string; mark: ReactNode; model: string; effort: string; efforts: readonly string[]; onModel: (model: string) => void; onEffort: (effort: string) => void; onReset: () => void }) {
   const t = useT();
+  const { fetchAgentModels } = useMachineApi();
   const [draft, setDraft] = useState(model);
   useEffect(() => { setDraft((current) => modelDraftAfterSync(agent, current, model)); }, [agent, model]);
+  // the models the agent itself lists (GET /api/agents/models), those a launch takes; null while unread or where it lists none
+  const [listed, setListed] = useState<readonly AgentModelChoice[] | null>(null);
+  useEffect(() => {
+    const abort = new AbortController();
+    setListed(null);
+    fetchAgentModels(agent, abort.signal).then((answer) => {
+      const usable = answer?.models.filter((choice) => launchChoiceFault(agent, { model: choice.id }) === null) ?? [];
+      if (!abort.signal.aborted) setListed(usable.length > 0 ? usable : null);
+    }, () => { /* no list: the box stays */ });
+    return () => abort.abort();
+  }, [agent, fetchAgentModels]);
+  const [typing, setTyping] = useState(false);
+  const picking = listed !== null && !typing && (model === "" || listed.some((choice) => choice.id === model));
   const invalid = launchChoiceFault(agent, { model: draft }) === "model";
-  const suggestions = modelSuggestions(agent);
+  const suggestions = listed?.map((choice) => choice.id) ?? modelSuggestions(agent);
   const modelId = `settings-${agent}-launch-model`;
   return (
     <SettingsRow mark={mark} label={name} htmlFor={modelId} wide resetAlso={{ changed: model !== "" || effort !== "" || draft !== "", restore: () => { setDraft(""); onReset(); } }}
       condition={invalid ? <span id={`${modelId}-error`} className="settings-condition" role="alert">{t("One model name, without spaces.")}</span> : undefined}>
       <span className="models-controls">
-        <input id={modelId} className="input models-input" value={draft} placeholder={`${t("Model")}: ${t("Default")}`} aria-label={`${name} · ${t("Model")}`}
+        {picking ? <SettingsSelect id={modelId} aria-label={`${name} · ${t("Model")}`} value={model} onChange={(event) => {
+          if (event.target.value === OTHER_MODEL) { setTyping(true); return; }
+          setDraft(event.target.value);
+          onModel(event.target.value);
+        }}>
+          <option value="">{t("Model")}: {t("Default")}</option>
+          {listed.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
+          <option value={OTHER_MODEL}>{t("Other model…")}</option>
+        </SettingsSelect> : <input id={modelId} className="input models-input" value={draft} placeholder={`${t("Model")}: ${t("Default")}`} aria-label={`${name} · ${t("Model")}`}
           list={suggestions.length > 0 ? `${modelId}-list` : undefined} aria-invalid={invalid || undefined} aria-describedby={invalid ? `${modelId}-error` : undefined}
           spellCheck={false} autoCapitalize="off" autoCorrect="off" autoComplete="off"
           onChange={(event) => {
             const next = event.target.value;
             setDraft(next);
             if (launchChoiceFault(agent, { model: next }) === null && next.trim() !== model) onModel(next.trim());
-          }} />
+          }}
+          // an emptied box goes back to the agent's list
+          onBlur={() => { if (draft.trim() === "") setTyping(false); }} />}
         {suggestions.length > 0 && <datalist id={`${modelId}-list`}>{suggestions.map((alias) => <option key={alias} value={alias} />)}</datalist>}
         {/* an agent whose launch takes no effort level gets no effort choice: its cell stays, so the model boxes line up */}
         {efforts.length > 0 ? <SettingsSelect aria-label={`${name} · ${t("Effort")}`} value={effort} onChange={(event) => onEffort(event.target.value)}>

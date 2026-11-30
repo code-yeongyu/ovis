@@ -1,0 +1,139 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { AgentModelChoice, AgentModels } from "../shared/agent-models.ts";
+import { record } from "./acp/messages.ts";
+import { listedModels, modelSelects } from "./acp/model-choices.ts";
+import { resolveHarness, type HarnessCommand } from "./agent-tools/harnesses.ts";
+import { modelPage } from "./approvals/codex-models.ts";
+
+export const AGENT_MODEL_PROBE_MS = 15_000;
+const MAX_STDOUT_BYTES = 4 * 1024 * 1024;
+
+type Wire = "codex" | "acp";
+type Json = Record<string, unknown>;
+interface Rpc {
+  readonly request: (method: string, params: Json) => Promise<Json | null>;
+  readonly notify: (method: string) => Promise<void>;
+}
+
+async function codexModels(rpc: Rpc): Promise<AgentModels | null> {
+  if (await rpc.request("initialize", { clientInfo: { name: "ovis", title: "Ovis", version: "0" }, capabilities: { experimentalApi: true } }) === null) return null;
+  await rpc.notify("initialized");
+  const models: AgentModelChoice[] = [];
+  let cursor: string | null = null;
+  for (let page = 0; page < 8; page++) {
+    const result = modelPage(await rpc.request("model/list", cursor === null ? {} : { cursor }));
+    if (result === null) return null;
+    models.push(...result.models);
+    if (result.next === null) return { models, efforts: [] };
+    cursor = result.next;
+  }
+  return null;
+}
+
+async function acpModels(rpc: Rpc, cwd: string): Promise<AgentModels | null> {
+  const initialized = await rpc.request("initialize", {
+    protocolVersion: 1,
+    clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+    clientInfo: { name: "ovis", version: "0" },
+  });
+  if (initialized?.protocolVersion !== 1) return null;
+  const session = await rpc.request("session/new", { cwd, mcpServers: [] });
+  const { model, effort } = modelSelects(Array.isArray(session?.configOptions) ? session.configOptions : null);
+  const available = record(session?.models)?.availableModels;
+  if (model === undefined && !Array.isArray(available)) return null;
+  return { models: model?.choices ?? listedModels(Array.isArray(available) ? available : null), efforts: effort?.choices ?? [] };
+}
+
+function parseMessage(line: string): Json | null {
+  try {
+    return record(JSON.parse(line));
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
+}
+
+async function askAgent(wire: Wire, command: HarnessCommand, cwd: string, signal: AbortSignal): Promise<AgentModels | null> {
+  const ownGroup = process.platform !== "win32";
+  const child = Bun.spawn([...command.argv], {
+    cwd, env: { ...process.env, ...command.env }, stdin: "pipe", stdout: "pipe", stderr: "ignore", windowsHide: true,
+    detached: ownGroup, signal, killSignal: "SIGKILL",
+  });
+  const reader = child.stdout.getReader();
+  const timeout = Promise.withResolvers<null>();
+  const expire = () => timeout.resolve(null);
+  signal.addEventListener("abort", expire, { once: true });
+  const decoder = new TextDecoder();
+  let buffered = "", bytes = 0, nextId = 0;
+  const send = (message: Json) => {
+    if (signal.aborted) return;
+    child.stdin.write(`${JSON.stringify(wire === "acp" ? { jsonrpc: "2.0", ...message } : message)}\n`);
+    return child.stdin.flush();
+  };
+  const rpc: Rpc = {
+    notify: async (method) => { await send({ method }); },
+    request: async (method, params) => {
+      const id = ++nextId;
+      await send({ id, method, params });
+      while (!signal.aborted) {
+        const end = buffered.indexOf("\n");
+        if (end >= 0) {
+          const answer = parseMessage(buffered.slice(0, end));
+          buffered = buffered.slice(end + 1);
+          if (answer?.id === id && !("method" in answer)) return "error" in answer ? null : record(answer.result);
+          continue;
+        }
+        const { done, value } = await reader.read();
+        if (done) return null;
+        bytes += value.byteLength;
+        if (bytes > MAX_STDOUT_BYTES) return null;
+        buffered += decoder.decode(value, { stream: true });
+      }
+      return null;
+    },
+  };
+  try {
+    return await Promise.race([wire === "codex" ? codexModels(rpc) : acpModels(rpc, cwd), timeout.promise]);
+  } finally {
+    signal.removeEventListener("abort", expire);
+    try {
+      // Direct argv still allows an npm launcher to start a native child in its process group.
+      if (ownGroup) process.kill(-child.pid, "SIGKILL");
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error;
+    } finally {
+      child.kill("SIGKILL");
+      await Promise.all([reader.cancel(), child.exited]);
+    }
+  }
+}
+
+export async function probeAgentModels(agent: string): Promise<AgentModels | null> {
+  const codex = agent === "codex" ? Bun.which("codex", { PATH: process.env["PATH"] }) : null;
+  const command: HarnessCommand | null = codex === null ? resolveHarness(agent) : { argv: [codex, "app-server"] };
+  if (command === null) return null;
+  const cwd = mkdtempSync(join(process.env["TMPDIR"] || tmpdir(), "models-"));
+  const signal = AbortSignal.timeout(AGENT_MODEL_PROBE_MS);
+  const own = command.ownDaemon;
+  const socket = join(cwd, "pa.sock");
+  const daemonEnv = own && { [own.socketEnv]: socket, [own.folderEnv]: cwd };
+  const launch = own ? { argv: [...command.argv, own.socketArg, socket], env: { ...command.env, ...daemonEnv } } : command;
+  const remove = () => rmSync(cwd, { recursive: true, force: true });
+  try {
+    return await askAgent(codex === null ? "acp" : "codex", launch, cwd, signal);
+  } finally {
+    if (own) {
+      // The ACP client can exit before its daemon. Stop only the one on this probe's private socket,
+      // independently of the HTTP deadline, and leave its folder in place until shutdown returns.
+      void (async () => {
+        try {
+          const stop = Bun.spawn([...own.stop], { cwd, env: { ...process.env, ...command.env, ...daemonEnv },
+            stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 20_000, killSignal: "SIGKILL", windowsHide: true });
+          if (await stop.exited !== 0) console.warn("agent model probe: private ACP daemon shutdown failed");
+        } finally { remove(); }
+      })().catch(() => { console.warn("agent model probe: private ACP daemon cleanup failed"); });
+    } else remove();
+  }
+}
