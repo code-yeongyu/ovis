@@ -76,15 +76,18 @@ export function LaunchDefaultRow({ agent, name, mark, model, effort, efforts, on
   const { fetchAgentModels } = useMachineApi();
   const [draft, setDraft] = useState(model);
   useEffect(() => { setDraft((current) => modelDraftAfterSync(agent, current, model)); }, [agent, model]);
-  // the models the agent itself lists (GET /api/agents/models), those a launch takes; null while unread or where it lists none
+  // the models the agent itself lists (GET /api/agents/models), those a launch takes; else the names it is known to
+  // take (Claude's aliases); null while unread or where there are none, and the box stays
   const [listed, setListed] = useState<readonly AgentModelChoice[] | null>(null);
   useEffect(() => {
     const abort = new AbortController();
+    const known = modelSuggestions(agent).map((id) => ({ id, label: id }));
     setListed(null);
-    fetchAgentModels(agent, abort.signal).then((answer) => {
-      const usable = answer?.models.filter((choice) => launchChoiceFault(agent, { model: choice.id }) === null) ?? [];
-      if (!abort.signal.aborted) setListed(usable.length > 0 ? usable : null);
-    }, () => { /* no list: the box stays */ });
+    const take = (models: readonly AgentModelChoice[]): void => {
+      const usable = models.filter((choice) => launchChoiceFault(agent, { model: choice.id }) === null);
+      if (!abort.signal.aborted) setListed(usable.length > 0 ? usable : known.length > 0 ? known : null);
+    };
+    fetchAgentModels(agent, abort.signal).then((answer) => take(answer?.models ?? []), () => take([]));
     return () => abort.abort();
   }, [agent, fetchAgentModels]);
   const [typing, setTyping] = useState(false);
