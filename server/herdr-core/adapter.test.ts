@@ -1722,6 +1722,17 @@ describe("herdr-core adapter, agents", () => {
     await expect(agentStart({ name: "amp-1", kind: "amp", paneId: "t1" }, failed.socket)).rejects.toMatchObject({ code: "agent_start_failed" });
   });
 
+  it("waits past programs a login shell still loading its rc files runs in front, before it reads the typed line (#5061)", async () => {
+    const shell = { pid: 10, name: "zsh" };
+    const record = terminal("t1", { pid: 10, argv: ["-zsh"], foreground: shell });
+    const after = [{ pid: 12, name: "conda", argv: ["/opt/miniconda3/bin/conda", "shell.zsh", "hook"] }, shell, { pid: 13, name: "claude" }];
+    let seen = 0;
+    const { socket, cores } = await posix([record], {
+      "terminal.get": () => ({ ...record, foreground: cores[0]?.typed.length ? after[Math.min(seen++, after.length - 1)] : shell }),
+    }, "darwin");
+    await expect(agentStart({ name: "claude-1", kind: "claude", paneId: "t1" }, socket)).resolves.toMatchObject({ type: "agent_started", pane_id: "t1" });
+  });
+
   it("confirms installer-launched Hermes on macOS even when hc names the process Python", async () => {
     const shell = { pid: 10, name: "zsh", argv: ["/bin/zsh"] };
     const record = terminal("t1", { pid: 10, argv: shell.argv, foreground: shell });
